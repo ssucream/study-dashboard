@@ -14,9 +14,11 @@ RUN pip install --no-cache-dir --upgrade pip wheel setuptools
 
 RUN uv sync --frozen --no-dev
 
-# Chrome 우선, ARM64 등 미지원 시 Chromium fallback
-RUN uv run playwright install --with-deps chrome 2>/dev/null \
-    || uv run playwright install --with-deps chromium
+# Playwright 내장 Chromium만 설치 — 아키텍처(amd64/arm64)와 관계없이 같은 브라우저로 실행한다.
+# 브라우저는 이미지에 고정한다. 예전 compose의 playwright-cache 볼륨(/root/.cache/ms-playwright)이
+# 남아 있어도 가려지지 않도록 볼륨 밖 경로에 설치한다.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN uv run playwright install --with-deps chromium
 
 COPY src/ ./src/
 COPY backend/ ./backend/
@@ -24,13 +26,11 @@ COPY CHANGELOG.md ./
 
 RUN mkdir -p /downloads \
     && mkdir -p /db \
-    && mkdir -p /root/.cache/huggingface \
-    && mkdir -p /root/.cache/ms-playwright
+    && mkdir -p /root/.cache/huggingface
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/app \
-    PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+    PYTHONPATH=/app
 
 # CMD는 docker-compose의 command:로 오버라이드 가능
 # 개발: command: backend.main:app --host 0.0.0.0 --port 8000 --reload

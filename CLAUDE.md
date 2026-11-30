@@ -26,7 +26,10 @@ docker compose up --build      # 이미지 재빌드 후 실행
 - HTTPS 접속을 위한 자체 서명 인증서가 없으면 `scripts/generate-local-cert.sh`로 최초 1회 생성
 - 태그(`v*`) push 시 `.github/workflows/release.yml`이 backend/frontend 이미지를 Docker Hub에 빌드·푸시하고
   GitHub Release를 생성한다. Docker Hub 계정 인증은 저장소 secret(`DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`)로 처리
-- Whisper 모델, Playwright Chromium은 named volume에 캐시되어 재빌드 시 재다운로드 불필요
+- Whisper 모델은 named volume(`whisper-cache`)에 캐시되어 컨테이너를 다시 만들어도 재다운로드 불필요
+- Playwright Chromium은 이미지의 `/opt/ms-playwright`에 고정 설치한다. 볼륨에 두면 오래된 볼륨이
+  새 이미지의 브라우저를 가려 실행이 실패하므로 볼륨을 쓰지 않는다
+- 실행 환경은 Docker로만 고정하며 `linux/amd64`·`linux/arm64` 둘 다 동작해야 한다
 
 ## 개발 환경 설정
 

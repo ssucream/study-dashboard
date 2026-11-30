@@ -119,18 +119,12 @@ class CourseScraper:
             "--aggressive-cache-discard",
             "--renderer-process-limit=2",
         ]
-        # Chrome(H.264 포함) 우선 시도 — ARM64 등 미지원 환경에서는 Chromium으로 fallback
-        try:
-            browser = await self._pw.chromium.launch(
-                headless=self.headless,
-                channel="chrome",
-                args=_args,
-            )
-        except Exception:
-            browser = await self._pw.chromium.launch(
-                headless=self.headless,
-                args=_args,
-            )
+        # Playwright 내장 Chromium만 사용 — 시스템 Chrome을 쓰면 로컬(H.264 재생)과
+        # Docker(가짜 WebM 우회) 실행 경로가 갈라진다. H.264는 background_player가 우회한다.
+        browser = await self._pw.chromium.launch(
+            headless=self.headless,
+            args=_args,
+        )
         context = await browser.new_context(
             user_agent=(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "

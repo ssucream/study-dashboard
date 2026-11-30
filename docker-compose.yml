@@ -35,9 +35,9 @@ services:
       # - ./CHANGELOG.md:/app/CHANGELOG.md
       # ──────────────────────────────────────────────────────────────────
 
-      # 캐시 (재빌드 시 재다운로드 방지)
+      # Whisper 모델 캐시 (런타임에 다운로드되므로 컨테이너를 다시 만들어도 유지)
+      # Playwright Chromium은 이미지에 고정돼 있어 볼륨을 쓰지 않는다 — 볼륨이 이미지의 브라우저를 가린다.
       - whisper-cache:/root/.cache/huggingface
-      - playwright-cache:/root/.cache/ms-playwright
     restart: unless-stopped
 
   # ── 프론트엔드: nginx 정적 서빙 + API 프록시 ─────────────────────
@@ -67,4 +67,3 @@ services:
 
 volumes:
   whisper-cache:
-  playwright-cache:

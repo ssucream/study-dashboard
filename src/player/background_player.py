@@ -177,7 +177,7 @@ async def _create_fake_webm(duration_sec: float) -> bytes:
     """VP8 WebM 더미 영상 생성 (Chromium H.264 미지원 우회).
 
     2×2 픽셀 검정 프레임, 1fps, 극소 용량.
-    Chromium headless는 H.264를 지원하지 않지만 VP8/WebM은 기본 지원한다.
+    Chromium의 H.264 지원은 아키텍처마다 다르지만(arm64 미지원) VP8/WebM은 어디서나 지원한다.
     commonscdn MP4 요청을 이 영상으로 교체하면 Plan A(video DOM 폴링)가 동작한다.
     """
     import os
@@ -1080,7 +1080,8 @@ async def play_lecture(
     state = PlaybackState()
 
     # 0. H.264 우회: VP8 WebM 더미 영상으로 commonscdn MP4 인터셉트
-    # Chromium headless(ARM64 포함)는 H.264 미지원 → flashErrorPage.html 로드 → Plan A 실패
+    # Playwright Chromium은 linux/arm64에서 H.264 미지원(amd64는 지원) → flashErrorPage.html 로드 → Plan A 실패.
+    # 두 아키텍처가 같은 경로를 타도록 지원 여부와 무관하게 항상 우회한다.
     # VP8 WebM을 대신 제공하면 Chromium이 정상 재생 → Plan A 동작 → LTI 세션 내에서 progress 보고
     #
     # route 핸들러는 MP4 요청이 실제로 왔을 때 그 시점의 fallback_duration으로 lazy 생성한다.
