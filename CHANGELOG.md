@@ -2,6 +2,26 @@
 
 버전 형식: `연도.메이저.마이너` (메이저: 새 기능 추가, 마이너: 버그 수정·내부 변경) — v26.7.0부터 적용. 이전에는 `연도.월.버전` 형식이었음.
 
+## [v26.12.4] - 2026-11-30
+
+### Fixed
+
+- **amd64 환경에서 업데이트 직후 브라우저 실행이 실패할 수 있던 문제**: 이전 amd64 이미지는
+  시스템 Chrome을 쓰느라 `playwright-cache` 볼륨에 Chromium이 없었다. 이번 버전부터 Chromium을
+  쓰는데, 이 볼륨이 새 이미지의 브라우저를 가려 실행이 실패했다. 이제 Chromium을 볼륨 밖
+  경로(`/opt/ms-playwright`)에 고정 설치해, 예전 compose 파일을 그대로 써도 동작한다
+  (`backend/Dockerfile`)
+
+### Changed
+
+- **브라우저를 Playwright 내장 Chromium 하나로 통일**: 시스템 Chrome을 먼저 쓰던 동작을 없애고
+  amd64·arm64 모두 같은 Chromium으로 실행한다 (`src/scraper/course_scraper.py`, `backend/Dockerfile`)
+- **`playwright-cache` 볼륨 제거**: 브라우저는 이미지에 들어 있어 캐시가 필요 없다. 기존에 만들어진
+  볼륨은 더 이상 쓰이지 않으므로 `docker volume rm <프로젝트명>_playwright-cache`로 지워도 된다
+  (`docker-compose.yml`)
+- **LMS 구조 분석 문서 정정**: 실제 Learning X 페이지와 강의 목록 코드를 대조해 iframe 구조, 완료·D-day
+  상태, 로그인 단계, 진도 보고 파라미터 설명을 바로잡았다 (`docs/lms-analysis.md`)
+
 ## [v26.12.3] - 2026-11-27
 
 ### Fixed
