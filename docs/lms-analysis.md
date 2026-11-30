@@ -2,6 +2,11 @@
 
 숭실대학교 Canvas Learning X(`canvas.ssu.ac.kr`) 연동 방식 및 각 기능의 구현 분석 문서.
 
+> **검증 현황 (2026-11-30):** 강의 목록(1·4장)은 REA로 실제 로그인 세션의 페이지 구조와
+> 강의 목록 SPA 번들(`learningx/js/ModuleBuilder/module-builder.app.js?version=4.86.5`)을
+> 직접 대조해 확인했다. 로그인(2장)·재생(5장)·다운로드(6장)·브라우저 설정(7장)은 현재 코드와
+> 대조했을 뿐, 실제 사이트에서는 다시 관찰하지 않았다. **(미검증)** 표시는 실측이 필요한 항목이다.
+
 ---
 
 ## 목차
@@ -25,11 +30,10 @@ canvas.ssu.ac.kr (Learning X 메인)
 │   └── window.ENV.STUDENT_PLANNER_COURSES  ← 과목 목록 데이터
 │
 ├── 강의 목록 (/courses/{id}/external_tools/71)
-│   └── iframe#tool_content
-│       └── iframe (commons.ssu.ac.kr/em/...)  ← 강의 목록 SPA
-│           └── #root[data-course_name][data-professors]
-│               └── .xnmb-module-list
-│                   └── .xnmb-module_item-outer-wrapper (강의 항목)
+│   └── iframe#tool_content (canvas.ssu.ac.kr/learningx/lti/modulebuilder)  ← 강의 목록 SPA
+│       └── #root[data-course_name][data-professors]
+│           └── .xnmb-module-list
+│               └── .xnmb-module_item-outer-wrapper (강의 항목)
 │
 └── 강의 페이지 (/courses/{id}/modules/items/{item_id})
     └── iframe#tool_content (name="tool_content")
@@ -61,9 +65,10 @@ canvas.ssu.ac.kr (Learning X 메인)
 ### 흐름
 
 ```
-canvas.ssu.ac.kr → SSO 로그인 페이지 리디렉션
-→ .login_btn a 클릭 (SSO 폼 진입)
-→ input#userid + input#pwd 입력
+canvas.ssu.ac.kr → 사이트 선택 페이지 리디렉션 (lms.ssu.ac.kr/xn-sso/customs/canvas-discovery/login.php, 2026-09 추가)
+→ a.btn-ssu-main 클릭 ("숭실대학교")
+→ xn-sso/login.php 에서 .login_btn a 클릭 (통합 로그인)
+→ smartid.ssu.ac.kr/Symtra_sso/smln.asp 에서 input#userid + input#pwd 입력
 → a.btn_login 클릭
 → 폴링으로 성공/실패 판정 (최대 10초, 0.25초 간격)
   ├── 성공: canvas.ssu.ac.kr URL + "login" 없음 + .login_btn 없음
@@ -74,6 +79,7 @@ canvas.ssu.ac.kr → SSO 로그인 페이지 리디렉션
 
 | 역할 | 셀렉터 |
 |------|--------|
+| 사이트 선택 (숭실대학교) | `a.btn-ssu-main` |
 | 로그인 버튼 진입 | `.login_btn a` |
 | 학번 입력란 | `input#userid` |
 | 비밀번호 입력란 | `input#pwd` |
@@ -85,6 +91,10 @@ canvas.ssu.ac.kr → SSO 로그인 페이지 리디렉션
 ```python
 # src/auth/login.py: perform_login()
 page.on("dialog", _on_dialog)  # JS 다이얼로그 자동 수락 + 실패 감지
+
+site_select = await page.query_selector("a.btn-ssu-main")  # 사이트 선택 페이지
+if site_select:
+    await site_select.click()
 
 login_button = await page.query_selector(".login_btn a")
 if login_button:
@@ -149,15 +159,21 @@ raw = await self._page.evaluate(
 
 ### iframe 구조
 
-강의 목록은 Learning X가 외부 도구(external_tools/71)로 삽입한 SPA이다. 두 단계의 iframe을 거쳐야 실제 DOM에 접근할 수 있다.
+강의 목록은 Learning X가 외부 도구(external_tools/71)로 삽입한 React SPA(ModuleBuilder)이다.
+iframe은 **한 단계**뿐이고 같은 오리진(`canvas.ssu.ac.kr`)이다. 2026-11-30 REA 관찰 기준이며,
+이전 문서에 있던 "commons.ssu.ac.kr 내부 iframe"은 강의 목록에는 존재하지 않는다
+(commons iframe은 강의 **재생** 페이지에만 있다).
 
 ```
-Learning X 페이지
-└── iframe#tool_content
-    └── commons.ssu.ac.kr iframe
-        └── #root (data-course_name, data-professors 속성)
-            └── 강의 목록 SPA (.xnmb-*)
+Learning X 페이지 (/courses/{id}/external_tools/71)
+└── iframe#tool_content → https://canvas.ssu.ac.kr/learningx/lti/modulebuilder
+    └── #root (data-course_name, data-professors 외 data-canvas_course_id, data-term 등)
+        └── 강의 목록 SPA (.xnmb-*)
 ```
+
+코드(`_fetch_lectures_on`)도 `iframe#tool_content`의 `content_frame()`에서 바로 `#root`를 읽으므로
+실제 구조와 일치한다. 데이터는 SPA가 `learningx/api/v1/courses/{id}/modules...` 계열 API로 받아
+렌더링한다 (엔드포인트 문자열은 번들에서 확인, 응답 스키마는 **미검증**).
 
 ### DOM 구조 및 셀렉터
 
@@ -171,13 +187,26 @@ Learning X 페이지
 | 강의 항목 | `.xnmb-module_item-outer-wrapper` |
 | 강의 아이콘 (타입 판별) | `i.xnmb-module_item-icon` |
 | 강의 제목/링크 | `a.xnmb-module_item-left-title` |
-| 영상 길이 | `[class*='lecture_periods'] span` |
+| 영상 길이 | `[class*='lecture_periods'] span` 중 `^\d+:\d+$` 텍스트 — **(미검증, 오류 의심)** 아래 참고 |
 | 주차 레이블 | `[class*='lesson_periods-week']` |
+| 차시 레이블 | `[class*='lesson_periods-lesson']` |
 | 시작일 | `[class*='lecture_periods-unlock_at'] span` |
 | 마감일 | `[class*='lecture_periods-due_at'] span` |
+| 열람 종료일 (코드 미사용) | `.xnmb-module_item-meta_data-lecture_periods-lock_at span` |
+| 지각 인정 기한 (코드 미사용) | `.xnmb-module_item-meta_data-lecture_periods-late_at span` |
 | 출석 상태 | `[class*='attendance_status']` |
 | 수강 완료 여부 | `[class*='module_item-completed']` |
-| D-day (미개방) | `.xncb-component-sub-d_day` |
+| D-day | `.xncb-component-sub-d_day` (상태 토큰: `upcoming` / `D-{n}` / `closed`) |
+
+전체 클래스명은 `xnmb-module_item-meta_data-` 접두사가 붙는다
+(예: `xnmb-module_item-meta_data-lecture_periods-due_at`). 코드의 `[class*=...]` 부분 매칭은 이 접두사 때문에 쓴다.
+
+**영상 길이 셀렉터 오류 의심:** 번들에서 `<p class="…lecture_periods">`는 unlock_at / due_at / lock_at
+날짜 span만 렌더링한다. 날짜 span 텍스트는 `"11월 30일 오후 11:59"` 형태라 `^\d+:\d+$`에 맞지 않는다.
+목록 항목에 영상 길이를 렌더링하는 코드는 찾지 못했다(`convertSecondsToTimeFormat`은 출석 진단 모달에서만 쓰인다).
+그러므로 `LectureItem.duration`은 사실상 항상 `None`일 가능성이 높다. 실제 대시보드 값으로 확인이 필요하다.
+
+**D-day 상태:** `upcoming`(미개방, 코드가 `is_upcoming`으로 사용), `D-0`·`D-1`…(마감까지 남은 일수), `closed`(마감 지남).
 
 ### 강의 타입 분류
 
@@ -199,22 +228,41 @@ Learning X 페이지
 
 영상으로 처리 가능한 타입: `MOVIE`, `READYSTREAM`, `SCREENLECTURE`, `EVERLEC`, `MP4`
 
+아이콘 클래스는 `xnmb-module_item-icon {타입} [unpublished]` 형태다. 미공개 항목에는 `unpublished` 토큰이 붙는다.
+번들(v4.86.5)에 정의된 타입 토큰 전체는 아래와 같다. 위 표에 없는 타입은 모두 `OTHER`로 분류된다.
+
+```
+assignment attachment audio board discussion embed everlec exam external_tool external_url
+external_video_contents external_youtube file metaverse_conference module_builder_text movie
+movie360 mp4 none offline_attendance offline_exam oncast pdf quiz readystream remix
+screenlecture smart_attendance sub_header survey text translive video_conference weblink
+website wiki_page youtube zoom
+```
+
+이 중 `movie360`·`audio`·`external_video_contents`·`youtube`·`oncast`·`translive`는 영상/음성 계열이지만
+현재 `OTHER`로 분류되어 자동 재생 대상이 아니다. 해당 타입의 강의가 실제로 출석 대상인지는 **미검증**이다.
+
 ### 출석/완료 상태 판별
 
-실제 DOM (canvas.ssu.ac.kr Learning X, 2026-09 캡처):
+실제 DOM (canvas.ssu.ac.kr Learning X, 2026-09 캡처. 2026-11-30 번들 렌더 코드로 재확인):
 
 ```html
-<!-- 출석됨 -->
+<!-- 출석 상태: 토큰은 attendance / late / absent / excused / none 5종 -->
 <span class="xnmb-module_item-meta_data-attendance_status attendance">출석</span>
-<!-- 출석 안 됨 -->
 <span class="xnmb-module_item-meta_data-attendance_status none">-</span>
-<!-- 출석 추적 안 하는 항목: 요소 자체가 없음 -->
+<!-- 출석 추적 안 하는 항목(attendance_status 값 없음): 요소 자체가 렌더링되지 않음 -->
 
-<!-- 완료 -->
+<!-- 완료 여부: 3가지 경우 -->
 <span class="xnmb-module_item-completed completed">완료<i>…</i></span>
-<!-- 미완료 -->
 <span class="xnmb-module_item-completed incomplete">-</span>
+<span class="xnmb-module_item-completed"></span>  <!-- completed 값이 undefined: 완료 추적 안 함 -->
 ```
+
+출석 상태 요소는 콘텐츠 타입이 출석 항목·퀴즈·과제·토론·오프라인 시험·텍스트이면서
+`use_attendance`가 켜진 경우에만 렌더링된다. 그 밖의 항목에는 "출석 대상 아님" 문구가 대신 나온다.
+
+**완료 추적 안 함(수식어 없음):** 코드(`_parse_completion_class`)는 이 경우를 `incomplete`로 처리한다.
+파일·위키 같은 항목이 "영원히 `incomplete`"로 보이는 원인이다. 마감 알림과 재생 대상 판정은 타입으로 걸러서 영향이 없다.
 
 상태 수식어(`attendance`/`none`/`completed`/`incomplete`)는 **별도 토큰**이다.
 기저 클래스명(`…attendance_status`, `module_item-completed`)에 `attendance`·`completed`가
@@ -265,7 +313,12 @@ Learning X의 출석 처리는 영상 플레이어가 진도 API(`TargetUrl`)에
    ├── 일시정지 감지 → JS로 강제 재생
    └── currentTime >= duration - 3초 → 완료
 8. 완료 보고: progress API에 100% 진도 직접 전송
+9. 출석 반영 검증: attendance_items API로 LMS 저장 진도 확인(90% 이상이면 인정으로 간주, `_ATTENDANCE_MIN_RATIO`)
+   → 강의 목록 재스크래핑으로 completion/attendance 최종 확인 (3회, backoff 5/15/30초)
 ```
+
+> 재생 성공의 **단일 진실 소스는 재스크래핑한 목록 상태**다. 진도 API의 `"result":true` 응답만으로는
+> 성공으로 보지 않는다. 판정 규칙의 상세는 `CLAUDE.md` "재생 성공 판정" 항목을 참고한다.
 
 #### 핵심 셀렉터
 
@@ -279,7 +332,9 @@ Learning X의 출석 처리는 영상 플레이어가 진도 API(`TargetUrl`)에
 
 #### H.264 우회 (항상 적용)
 
-Chromium headless는 H.264(mp4)를 지원하지 않아 플레이어가 `flashErrorPage.html`로 분기한다. 환경(ARM64, Docker, Apple Silicon 등)과 무관하게 항상 우회 경로를 등록한다.
+Playwright Chromium의 H.264(mp4) 지원은 아키텍처마다 다르다. 2026-11-30 Docker 이미지(Chromium 145)에서
+`canPlayType('video/mp4; codecs="avc1.42E01E"')`로 실측한 결과, **linux/arm64는 미지원(`""`), linux/amd64는 지원(`"probably"`)**이었다.
+지원하지 않으면 플레이어가 `flashErrorPage.html`로 분기한다. 두 아키텍처가 같은 경로로 동작하도록 지원 여부와 관계없이 항상 우회 경로를 등록한다.
 
 1. ffmpeg으로 VP8 WebM 더미 영상 lazy 생성 (2×2 픽셀, 강의 길이만큼 — MP4 요청 시점에 생성)
 2. `page.route("**/*.mp4", ...)` — 모든 MP4 요청을 WebM으로 교체
@@ -336,9 +391,11 @@ https://commons.ssu.ac.kr/em/{content_id}
     &_={timestamp_ms}
 ```
 
-- `state=3`: 재생 중 상태
-- `totalpage=15`: Learning X 플레이어 기본값 (전체를 15 페이지로 나눔)
-- 30초 간격으로 보고, 최종 완료 시 `currentTime=duration`으로 보고
+- `state=3`: 재생 중 상태 **(미검증: 다른 state 값의 의미는 확인하지 않음)**
+- `totalpage`: 콘텐츠마다 다르다. Plan A는 플레이어 JS의 `GetTotalPage()`로 실제 값을 읽는다.
+  `15`(`_DEFAULT_TOTAL_PAGE`)는 조회에 실패했을 때와 플레이어 JS가 없는 Plan B에서만 쓰는 폴백이다
+  (이전 문서의 "플레이어 기본값 15"는 잘못된 설명)
+- Plan B는 30초 간격으로 보고하고, 최종 완료 시 `currentTime=duration`, `page=totalpage`로 보고한다
 
 #### ErrAlreadyInView 우회
 
@@ -514,15 +571,18 @@ Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
 Object.defineProperty(navigator, 'languages', { get: () => ['ko-KR', 'ko', 'en-US', 'en'] });
 ```
 
-### Chrome 채널 우선 사용
+### Playwright 내장 Chromium만 사용
 
-H.264 내장 지원을 위해 시스템 Chrome을 우선 사용하고, 미설치 환경(Docker)에서는 Playwright 내장 Chromium으로 fallback한다.
+Docker 이미지(`linux/amd64`·`linux/arm64`)의 Playwright 내장 Chromium만 실행한다. 브라우저는 이미지의
+`/opt/ms-playwright`에 고정 설치하며 볼륨으로 캐시하지 않는다. 재생은 아키텍처와 관계없이 5장의
+"H.264 우회"(가짜 WebM 바꿔치기) 경로를 항상 탄다.
+
+이전에는 시스템 Chrome(`channel="chrome"`)을 먼저 시도했다. 그러면 로컬(macOS 등)은 Chrome으로 H.264를
+직접 재생하고, Docker는 Chromium 우회 경로를 타서 같은 코드가 환경마다 다르게 동작했다.
+배포 환경을 Docker로 통일하기 위해 이 시도를 제거했다.
 
 ```python
-try:
-    browser = await pw.chromium.launch(headless=True, channel="chrome", args=_args)
-except Exception:
-    browser = await pw.chromium.launch(headless=True, args=_args)  # fallback
+browser = await pw.chromium.launch(headless=True, args=_args)
 ```
 
 ---
