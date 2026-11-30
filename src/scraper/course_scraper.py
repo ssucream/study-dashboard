@@ -24,6 +24,9 @@ _DASHBOARD_URL = f"{_BASE_URL}/"
 
 _ATTENDANCE_STATUSES = ("attendance", "late", "absent", "excused")
 
+# LMS secondsToColonTime 출력: 1시간 미만 "MM:SS", 1시간 이상 "HH:MM:SS"
+_DURATION_RE = re.compile(r"^\d+:\d+(:\d+)?$")
+
 
 def _parse_attendance_class(class_attr: str) -> str:
     """출석 상태 요소의 class 속성에서 상태 수식어를 뽑는다.
@@ -468,7 +471,7 @@ class CourseScraper:
             spans = await periods_el.query_selector_all("span")
             for span in reversed(spans):
                 text = (await span.text_content() or "").strip()
-                if re.match(r"^\d+:\d+$", text):
+                if _DURATION_RE.match(text):
                     duration = text
                     break
 

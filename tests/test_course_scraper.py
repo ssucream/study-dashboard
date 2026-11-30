@@ -3,7 +3,26 @@
 class 문자열은 실제 canvas.ssu.ac.kr Learning X DOM에서 캡처한 값이다.
 """
 
-from src.scraper.course_scraper import _is_current_term, _parse_attendance_class, _parse_completion_class
+from src.scraper.course_scraper import (
+    _DURATION_RE,
+    _is_current_term,
+    _parse_attendance_class,
+    _parse_completion_class,
+)
+
+
+class TestDurationText:
+    def test_under_one_hour(self):
+        assert _DURATION_RE.match("02:40")
+
+    def test_one_hour_or_more(self):
+        # 1시간 이상 영상은 HH:MM:SS로 렌더링된다 (v26.12.4까지 누락되던 형식)
+        assert _DURATION_RE.match("01:02:03")
+
+    def test_date_text_rejected(self):
+        # 같은 <p> 안의 시작/마감일 span 텍스트는 길이로 오인하면 안 된다
+        assert not _DURATION_RE.match("11월 30일 오후 11:59")
+        assert not _DURATION_RE.match("오전 00:00")
 
 
 class TestParseAttendanceClass:

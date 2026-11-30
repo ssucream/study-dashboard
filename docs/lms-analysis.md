@@ -187,7 +187,7 @@ Learning X 페이지 (/courses/{id}/external_tools/71)
 | 강의 항목 | `.xnmb-module_item-outer-wrapper` |
 | 강의 아이콘 (타입 판별) | `i.xnmb-module_item-icon` |
 | 강의 제목/링크 | `a.xnmb-module_item-left-title` |
-| 영상 길이 | `[class*='lecture_periods'] span` 중 `^\d+:\d+$` 텍스트 — **(미검증, 오류 의심)** 아래 참고 |
+| 영상 길이 | `[class*='lecture_periods'] span` 중 `MM:SS` 또는 `HH:MM:SS` 텍스트 (아래 참고) |
 | 주차 레이블 | `[class*='lesson_periods-week']` |
 | 차시 레이블 | `[class*='lesson_periods-lesson']` |
 | 시작일 | `[class*='lecture_periods-unlock_at'] span` |
@@ -201,10 +201,23 @@ Learning X 페이지 (/courses/{id}/external_tools/71)
 전체 클래스명은 `xnmb-module_item-meta_data-` 접두사가 붙는다
 (예: `xnmb-module_item-meta_data-lecture_periods-due_at`). 코드의 `[class*=...]` 부분 매칭은 이 접두사 때문에 쓴다.
 
-**영상 길이 셀렉터 오류 의심:** 번들에서 `<p class="…lecture_periods">`는 unlock_at / due_at / lock_at
-날짜 span만 렌더링한다. 날짜 span 텍스트는 `"11월 30일 오후 11:59"` 형태라 `^\d+:\d+$`에 맞지 않는다.
-목록 항목에 영상 길이를 렌더링하는 코드는 찾지 못했다(`convertSecondsToTimeFormat`은 출석 진단 모달에서만 쓰인다).
-그러므로 `LectureItem.duration`은 사실상 항상 `None`일 가능성이 높다. 실제 대시보드 값으로 확인이 필요하다.
+**영상 길이 (2026-11-30 실측):** 영상 항목의 메타 정보는 ModuleBuilder가 아니라 출석 목록 컴포넌트
+(`learningx/js/commons.js`)가 렌더링한다.
+
+```html
+<p class="xnlal-attendance-list-item-meta_data-lecture_periods">
+  <span class="…-unlock_at">시작 <span>…</span></span> …
+  <span>02:40</span>   <!-- 클래스 없는 마지막 span = 영상 길이 -->
+</p>
+```
+
+- 클래스 접두사가 `xnlal-attendance-list-item-`라서 `xnmb-…`로는 찾을 수 없다. 코드의 `[class*='lecture_periods']`
+  부분 매칭이 이 요소에 걸려서 동작한다.
+- 길이 텍스트는 `secondsToColonTime()` 출력이다. 1시간 미만이면 `MM:SS`, **1시간 이상이면 `HH:MM:SS`**.
+  v26.12.4까지 코드는 `^\d+:\d+$`만 받아 1시간 이상 영상(주로 비교과 법정의무교육)의 길이가 누락됐다.
+  지금은 `_DURATION_RE`(`^\d+:\d+(:\d+)?$`)로 두 형식을 모두 받는다.
+- 길이 span은 commons 영상·YouTube·외부 영상 콘텐츠에만 렌더링된다.
+- `LectureItem.duration`은 대시보드 표시용이다. 재생 길이는 플레이어/attendance_items API에서 따로 구한다.
 
 **D-day 상태:** `upcoming`(미개방, 코드가 `is_upcoming`으로 사용), `D-0`·`D-1`…(마감까지 남은 일수), `closed`(마감 지남).
 
