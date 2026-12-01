@@ -405,6 +405,19 @@ async def _report_completion(
     return False
 
 
+async def _learningx_auth_headers(page: Page) -> dict:
+    """Learning X API(/learningx/api/v1/...) 인증 헤더.
+
+    LMS 화면은 xn_api_token 쿠키를 `Authorization: Bearer`로 보낸다. 쿠키만으로는 401이다.
+    """
+    try:
+        cookies = await page.context.cookies("https://canvas.ssu.ac.kr")
+    except Exception:
+        return {}
+    token = next((c["value"] for c in cookies if c["name"] == "xn_api_token"), None)
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _extract_watched_seconds(data: dict) -> tuple[float, str] | None:
     """attendance_items 응답에서 LMS가 저장한 시청 초와 그 출처를 추출한다.
 
@@ -417,6 +430,12 @@ def _extract_watched_seconds(data: dict) -> tuple[float, str] | None:
     """
     if not isinstance(data, dict):
         return None
+    # 0) 실측(2026-12-01) 응답: attendance_data.progress = LMS가 저장한 시청 초
+    att = data.get("attendance_data")
+    if isinstance(att, dict):
+        v = att.get("progress")
+        if isinstance(v, int | float) and v > 0:
+            return float(v), "field"
     _containers = [
         data,
         data.get("item_content_data") or {},
@@ -480,7 +499,7 @@ async def _confirm_lms_attendance(
         if attempt:
             await asyncio.sleep(2)
         try:
-            resp = await page.request.get(api_url)
+            resp = await page.request.get(api_url, headers=await _learningx_auth_headers(page))
             if resp.status != 200:
                 log(f"  [검증] attendance API {resp.status} — 재시도 {attempt + 1}/3")
                 continue
@@ -584,7 +603,7 @@ async def _fetch_learningx_duration(page: Page, learningx_url: str, log: Callabl
     api_url = f"https://canvas.ssu.ac.kr/learningx/api/v1/courses/{course_id}/attendance_items/{item_id}"
 
     try:
-        resp = await page.request.get(api_url)
+        resp = await page.request.get(api_url, headers=await _learningx_auth_headers(page))
         if resp.status != 200:
             return 0.0
         data = json.loads(await resp.text())
@@ -660,7 +679,7 @@ async def _play_via_learningx_api(
     if status != 200:
         log(f"  [LX] fetch 방식 실패({status}) — page.request 방식으로 재시도")
         try:
-            resp = await page.request.get(api_url)
+            resp = await page.request.get(api_url, headers=await _learningx_auth_headers(page))
             status = resp.status
             body = await resp.text()
             log(f"  [LX] API 응답(request): {status}")
@@ -769,7 +788,7 @@ async def _play_via_progress_api(
                 )
                 log(f"  [API] attendance_items API로 duration 조회 중: {_items_url}")
                 try:
-                    _resp = await page.request.get(_items_url)
+                    _resp = await page.request.get(_items_url, headers=await _learningx_auth_headers(page))
                     _body = await _resp.text()
                     log(f"  [API] attendance_items 응답: status={_resp.status} body={_body[:200]!r}")
                     _data = json.loads(_body)
@@ -1160,7 +1179,7 @@ async def play_lecture(
     # page 객체가 재사용되므로 리스너는 반드시 finally에서 제거해야 누적 방지
 
     # attendance_items 응답에서 duration을 미리 추출 (debug 여부 무관하게 항상 동작)
-    # page.request.get()은 learningx API에 401을 반환하므로,
+    # page.request.get()은 인증 헤더 없이는 learningx API에 401을 반환하므로,
     # 브라우저가 자동으로 보내는 요청의 응답을 sniff해서 fallback_duration을 채운다.
     _sniffed_duration: list[float] = []  # mutable container (리스너 클로저에서 append)
     _sniffed_api_url: list[str] = []  # 재생 후 LMS 진도 재확인용 attendance_items API URL
@@ -1173,20 +1192,10 @@ async def play_lecture(
         if response.status != 200:
             return
         # 재생 후 LMS 저장 진도 재조회에 쓸 attendance_items API URL 기억
-        if not _sniffed_api_url:
-            try:
-                if "/attendance_items/" in response.url:
-                    _sniffed_api_url.append(response.url.split("?")[0])
-                else:
-                    im = re.search(r"/lecture_attendance/items/view/(\d+)", response.url)
-                    cm = re.search(r"/courses/(\d+)/", page.url)
-                    if im and cm:
-                        _sniffed_api_url.append(
-                            f"https://canvas.ssu.ac.kr/learningx/api/v1/courses/"
-                            f"{cm.group(1)}/attendance_items/{im.group(1)}"
-                        )
-            except Exception:
-                pass
+        # lecture_attendance/items/view/{id}의 id는 LTI용이라 API item_id와 다르다(404) —
+        # 브라우저가 실제로 호출한 attendance_items URL만 쓴다.
+        if not _sniffed_api_url and "/attendance_items/" in response.url:
+            _sniffed_api_url.append(response.url.split("?")[0])
         try:
             data = json.loads(await response.text())
             d = float((data.get("item_content_data") or {}).get("duration") or 0)

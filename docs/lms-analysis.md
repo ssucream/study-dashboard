@@ -436,6 +436,22 @@ viewer_url = result["viewer_url"]
 duration = result["item_content_data"]["duration"]
 ```
 
+### attendance_items API 인증과 응답 (2026-12-01 실측)
+
+- **인증:** LMS 화면은 `xn_api_token` 쿠키 값을 `Authorization: Bearer {token}` 헤더로 보낸다
+  (번들의 fetch 래퍼에서 확인). 쿠키만 실린 `page.request.get()`은 **401**이다.
+  코드는 `_learningx_auth_headers(page)`로 같은 헤더를 붙인다.
+- **item_id:** `lecture_attendance/items/view/{id}`의 id는 LTI용(`original_item_id`)이라 API의
+  `item_id`와 다르다(예: view 139238 ↔ API 910057). 이 id로 API를 부르면 인증해도 **404**다.
+  진도 재확인 URL은 브라우저가 실제로 호출한 `/attendance_items/{item_id}` 응답에서만 가져온다.
+- **진도 필드:** LMS가 저장한 시청 초는 `attendance_data.progress`다. 같은 객체에
+  `completed`(bool), `attendance_status`(`attendance` 등), `last_at`도 있다.
+  그 밖에 `item_content_data.duration`, `due_at`/`lock_at`/`unlock_at`(ISO, UTC),
+  `use_attendance`, `viewer_url`이 온다.
+- 2026-12 이전에는 이 세 가지(인증 헤더, id, 필드 위치)가 모두 어긋나 재생 후 진도 재확인
+  (5장 9단계)이 9월부터 한 번도 값을 읽지 못했다(로그의 `LMS진도=확인불가`). 출석 판정은
+  재스크래핑이 맡고 있어 결과에는 영향이 없었다.
+
 ---
 
 ## 6. 영상 다운로드

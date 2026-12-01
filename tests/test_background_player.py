@@ -11,6 +11,7 @@ from src.player.background_player import (
     PlaybackState,
     _confirm_lms_attendance,
     _extract_watched_seconds,
+    _learningx_auth_headers,
     _verify_via_rescrape,
 )
 
@@ -77,6 +78,37 @@ def test_extract_watched_seconds_prefers_explicit_field_over_endat():
 def test_extract_watched_seconds_ignores_ambiguous_fields():
     data = {"viewer_url": "x?endat=1500.00", "current_time": 10}
     assert _extract_watched_seconds(data) == (1500.0, "endat")
+
+
+def test_extract_watched_seconds_from_real_attendance_data():
+    """실측(2026-12-01) attendance_items 응답 형태 — attendance_data.progress가 LMS 저장 시청 초다."""
+    data = {
+        "item_content_data": {"duration": 1375.91},
+        "viewer_url": "x?endat=10.00",
+        "attendance_data": {"completed": True, "attendance_status": "attendance", "progress": 1377.01},
+    }
+    assert _extract_watched_seconds(data) == (pytest.approx(1377.01), "field")
+
+
+class _FakeContext:
+    def __init__(self, cookies):
+        self._cookies = cookies
+
+    async def cookies(self, url):
+        return self._cookies
+
+
+async def test_learningx_auth_headers_uses_xn_api_token_cookie():
+    page = _FakePage([])
+    page.context = _FakeContext([{"name": "other", "value": "x"}, {"name": "xn_api_token", "value": "tok"}])
+    assert await _learningx_auth_headers(page) == {"Authorization": "Bearer tok"}
+
+
+async def test_learningx_auth_headers_empty_without_token():
+    page = _FakePage([])
+    page.context = _FakeContext([])
+    assert await _learningx_auth_headers(page) == {}
+    assert await _learningx_auth_headers(_FakePage([])) == {}  # context 없음 → 예외 없이 빈 헤더
 
 
 def test_extract_watched_seconds_returns_none_when_unknown_shape():
