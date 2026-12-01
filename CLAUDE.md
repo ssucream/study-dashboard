@@ -87,7 +87,9 @@ torch는 `pyproject.toml`에 포함하지 않음 — Dockerfile에서 CPU wheel�
   거치게 한다. 쿠키 탈취 시 비밀번호 없이도 세션을 하이재킹할 수 있다는 트레이드오프가 있다.
 - **세션 주기 점검**: `backend/api/session_guard.py:session_watchdog_loop()` — lifespan에서 1분마다 깨어나
   `SESSION_CHECK_ENABLED`/`SESSION_CHECK_INTERVAL_MINUTES`(30~360분, 30분 단위) 설정에 따라
-  새 page로 대시보드에 접속해 세션을 확인한다(keepalive 겸용). 살아있으면 쿠키를 재저장하고,
+  새 page로 대시보드에 접속해 세션을 확인한다(keepalive 겸용). 살아있으면 쿠키를 재저장하고
+  (재생 중이 아니면) 대시보드 과목·강의 목록(`app_state.courses/details`)도 다시 스크래핑해
+  스케줄 회차 사이에도 제출·시청 상태가 반영되게 한다(실패 시 기존 목록 유지).
   만료 시 학번/비밀번호가 메모리에 있으면 재로그인, 없으면(쿠키 복원 세션) `force_logout_on_session_loss()`로
   강제 로그아웃 후 텔레그램 알림. `scraper_lock`이 잡혀 있으면 그 회차는 건너뛰고, 접속 오류는 로그아웃시키지 않는다.
 - **마감 알림**: `src/notifier/deadline_checker.py` — 로그인 직후 마감 임박 항목 텔레그램 알림.

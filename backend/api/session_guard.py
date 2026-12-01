@@ -80,6 +80,24 @@ async def force_logout_on_session_loss(scraper) -> None:
 _WATCHDOG_TICK_SECONDS = 60
 
 
+async def _refresh_course_cache(scraper) -> None:
+    """대시보드 과목·강의 목록을 LMS 최신 상태로 갱신한다 (세션 점검 주기마다).
+
+    이게 없으면 목록은 자동 모드 스케줄 회차에서만 갱신돼, 그 사이에 제출한 과제·퀴즈나
+    직접 시청한 강의가 다음 회차까지 미완료로 보인다. 실패하면 기존 목록을 그대로 둔다.
+    호출자가 scraper_lock을 잡고 있어야 한다.
+    """
+    try:
+        courses = await scraper.fetch_courses()
+        details = await scraper.fetch_all_details(courses, concurrency=3)
+    except Exception as e:
+        logger.warning("세션 점검: 강의 목록 갱신 실패 — 기존 목록 유지: %s", e)
+        return
+    app_state.courses = courses
+    app_state.details = details
+    logger.info("세션 점검: 강의 목록 갱신 (과목 %d개)", len(courses))
+
+
 async def check_session_once() -> None:
     """현재 로그인 세션이 살아있는지 확인하고, 복구할 수 없게 만료됐으면 강제 로그아웃·알림한다."""
     from backend.api.state import scraper_lock
@@ -103,6 +121,9 @@ async def check_session_once() -> None:
                 from backend.api.routes.auto import _snapshot_session
 
                 await _snapshot_session()
+                # 재생 중에는 건너뛴다 — 재생 후 출석 재검증과 같은 목록을 동시에 스크래핑하지 않도록
+                if not app_state.is_playing:
+                    await _refresh_course_cache(scraper)
                 return
             if scraper.username and scraper.password:
                 # 학번/비밀번호가 메모리에 있으면 재로그인으로 회복. 실패는 SSO 장애일 수 있어 다음 회차에 재시도

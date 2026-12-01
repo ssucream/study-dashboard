@@ -14,6 +14,8 @@ class _FakeScraper:
         self.page = AsyncMock()
         self.closed_pages = []
         self.close = AsyncMock()
+        self.fetch_courses = AsyncMock(return_value=["course"])
+        self.fetch_all_details = AsyncMock(return_value=["detail"])
 
     async def new_page(self):
         return self.page
@@ -27,6 +29,9 @@ def reset_state():
     yield
     app_state.scraper = None
     app_state.user_id = ""
+    app_state.courses = []
+    app_state.details = []
+    app_state.is_playing = False
 
 
 def _patch_login(needs_login: bool, relogin_ok: bool = True):
@@ -45,6 +50,34 @@ async def test_alive_session_refreshes_saved_cookie_and_keeps_login():
     snap.assert_awaited_once()
     assert app_state.scraper is scraper
     assert scraper.closed_pages == [scraper.page]
+    # 세션 점검 주기마다 대시보드 목록도 갱신한다
+    assert app_state.courses == ["course"]
+    assert app_state.details == ["detail"]
+
+
+async def test_alive_session_skips_list_refresh_while_playing():
+    scraper = _FakeScraper()
+    app_state.scraper = scraper
+    app_state.is_playing = True
+    app_state.courses, app_state.details = ["old"], ["old"]
+    needs, relogin = _patch_login(needs_login=False)
+    with needs, relogin, patch("backend.api.routes.auto._snapshot_session", AsyncMock()):
+        await session_guard.check_session_once()
+    scraper.fetch_courses.assert_not_awaited()
+    assert app_state.details == ["old"]
+
+
+async def test_list_refresh_failure_keeps_old_list_and_login():
+    scraper = _FakeScraper()
+    scraper.fetch_all_details.side_effect = TimeoutError("scrape")
+    app_state.scraper = scraper
+    app_state.courses, app_state.details = ["old"], ["old"]
+    needs, relogin = _patch_login(needs_login=False)
+    with needs, relogin, patch("backend.api.routes.auto._snapshot_session", AsyncMock()):
+        await session_guard.check_session_once()
+    assert app_state.courses == ["old"]
+    assert app_state.details == ["old"]
+    assert app_state.scraper is scraper
 
 
 async def test_expired_cookie_only_session_forces_logout_and_notifies():
