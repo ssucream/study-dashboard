@@ -30,8 +30,12 @@ def _sync_progress(state) -> None:
     app_state.playback.error = state.error
 
 
-def _mark_lecture_completed(course_id: str, lecture_url: str) -> bool:
-    """Cached course details에서 완료된 강의를 즉시 반영한다."""
+def _mark_lecture_completed(course_id: str, lecture_url: str, attendance: str | None = None) -> bool:
+    """Cached course details에서 완료된 강의를 즉시 반영한다.
+
+    attendance는 재검증(재스크래핑)이 읽은 LMS 출석 상태다. 주면 함께 반영해
+    대시보드 출석 칸이 다음 갱신까지 "-"로 남지 않게 한다.
+    """
     course_idx = next((i for i, course in enumerate(app_state.courses) if course.id == course_id), None)
     if course_idx is None or course_idx >= len(app_state.details):
         return False
@@ -44,6 +48,8 @@ def _mark_lecture_completed(course_id: str, lecture_url: str) -> bool:
         for lecture in week.lectures:
             if lecture.full_url == lecture_url or lecture.item_url == lecture_url:
                 lecture.completion = "completed"
+                if attendance:
+                    lecture.attendance = attendance
                 return True
     return False
 
@@ -267,7 +273,7 @@ async def start_play(req: PlayRequest):
                 await _notify_playback_error(course.long_name, req.week_label, req.lecture_title)
             elif final_state.ended:
                 app_state.playback.status = "completed"
-                updated = _mark_lecture_completed(req.course_id, req.lecture_url)
+                updated = _mark_lecture_completed(req.course_id, req.lecture_url, final_state.lms_attendance)
                 if not updated:
                     app_state.playback.refresh_recommended = True
                 managed.update(result={"playback_status": "completed"})

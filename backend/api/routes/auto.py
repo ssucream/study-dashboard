@@ -414,6 +414,7 @@ async def _run_auto_cycle() -> None:
             app_state.auto.enabled = False
         else:
             app_state.auto.error = f"강의 목록 갱신 실패: {e}"
+        logger.warning("자동 모드 회차 중단 — 강의 목록 갱신 실패: %s", e)
         return
 
     # 마감 임박 알림 (텔레그램 설정 시)
@@ -438,6 +439,15 @@ async def _run_auto_cycle() -> None:
         for lec in detail.all_video_lectures:
             if lec.needs_watch and lec.full_url not in suppressed and lec.full_url not in cooling_down:
                 pending.append((course, lec))
+
+    # 재생 대상이 없는 회차도 실행 사실이 남도록 매 회차 한 줄 기록한다.
+    logger.info(
+        "자동 모드 회차 시작: 과목 %d개 확인, 재생 대상 %d개 (억제 %d개·쿨다운 %d개 제외)",
+        len(courses),
+        len(pending),
+        len(suppressed),
+        len(cooling_down),
+    )
 
     if not pending:
         app_state.auto.current_lecture = ""
@@ -529,7 +539,7 @@ async def _run_auto_cycle() -> None:
                     await _record_ledger_attempt(course, lec, playback_ledger.RESULT_ERROR, final_state.error)
             elif final_state.ended:
                 app_state.playback.status = "completed"
-                updated = _mark_lecture_completed(course.id, lec.full_url)
+                updated = _mark_lecture_completed(course.id, lec.full_url, final_state.lms_attendance)
                 if not updated:
                     app_state.playback.refresh_recommended = True
                 app_state.auto.processed_count += 1

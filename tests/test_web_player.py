@@ -89,7 +89,7 @@ async def test_start_play_marks_completed_lecture(monkeypatch):
     course, lecture = _seed_course()
 
     async def fake_play_lecture(page, lecture_url, on_progress=None, debug=False, log_fn=None, **kw):
-        state = PlaybackState(current=10, duration=10, ended=True)
+        state = PlaybackState(current=10, duration=10, ended=True, lms_attendance="attendance")
         if log_fn:
             log_fn("fake playback log")
         if on_progress:
@@ -112,6 +112,7 @@ async def test_start_play_marks_completed_lecture(monkeypatch):
     assert app_state.playback.status == "completed"
     assert app_state.playback.ended is True
     assert lecture.completion == "completed"
+    assert lecture.attendance == "attendance"  # 재검증이 읽은 출석 상태도 대시보드에 반영
     events = event_log.list_events(event_type="player", limit=10)
     assert [event["action"] for event in events] == ["play_complete", "play_start"]
     assert events[0]["status"] == "success"
