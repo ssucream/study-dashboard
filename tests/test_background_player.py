@@ -342,3 +342,17 @@ async def test_verify_retries_until_lms_ledger_reflects_attendance():
 
     assert state.verified is True
     assert state.verify_attempts == 3
+
+
+def test_intro_mp4_regex_matches_player_intro_only():
+    """UniPlayer 2.x 인트로/코덱체크 mp4만 걸러내고 본 영상은 통과시킨다."""
+    import re
+
+    pat = background_player._INTRO_MP4_RE
+    assert re.search(pat, "https://commons.ssu.ac.kr/settings/viewer/uniplayer/intro.mp4")
+    assert re.search(pat, "https://commons.ssu.ac.kr/viewer/uniplayer/preloader.mp4")
+    assert not re.search(
+        pat, "https://x.commonscdn.com/ssu-contents/contents31/a/contents/media_files/mobile/ssmovie.mp4"
+    )
+    assert not re.search(pat, "https://x/contents/course_intro.mp4")
+    assert "/" not in pat  # JS 정규식 리터럴(/.../)에 그대로 삽입된다

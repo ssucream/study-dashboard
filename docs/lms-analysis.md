@@ -341,7 +341,11 @@ Learning X의 출석 처리는 영상 플레이어가 진도 API(`TargetUrl`)에
 | 이어보기 버튼 | `.confirm-ok-btn` |
 | 처음부터 버튼 | `.confirm-cancel-btn` |
 | 재생 버튼 | `.vc-front-screen-play-btn` |
-| 비디오 요소 | `video.vc-vplay-video1` |
+| 비디오 요소 | `video.vc-vplay-video1` (UniPlayer 1.x) / `video#vp1-video1_html5_api` (UniPlayer 2.x, video.js 기반 — 2026-12 확인) |
+
+UniPlayer 2.x는 같은 video 요소로 `intro.mp4`를 먼저 재생하고, 인트로가 끝난 **뒤에** 이어보기 다이얼로그를 띄운 다음
+본 영상(`.../media_files/mobile/ssmovie.mp4`)을 로드한다. 그래서 인트로/`preloader.mp4`에는 1초짜리 가짜 webm을 주고,
+video 상태 조회는 인트로 src일 때 무시하며, [6] 대기 루프에서도 이어보기 다이얼로그를 처리한다.
 
 #### H.264 우회 (항상 적용)
 

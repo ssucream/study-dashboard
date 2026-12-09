@@ -41,7 +41,8 @@ torch는 `pyproject.toml`에 포함하지 않음 — Dockerfile에서 CPU wheel�
 
 - **Playwright headless Chromium 유지**: 시스템 Chrome 경로 하드코딩 금지. Docker에서는 Playwright 내장 Chromium만 사용.
 - **데스크톱 GUI 의존성 추가 금지**: flet, PyQt5 등 데스크톱 GUI 라이브러리 사용 금지. 백엔드는 headless, UI는 웹 대시보드(nginx + 정적 프론트) 전용.
-- **비디오 셀렉터**: `video.vc-vplay-video1`로 영상 URL 추출. 변경 시 Learning X 쪽 변경 확인 필요.
+- **비디오 셀렉터**: `video.vc-vplay-video1`(UniPlayer 1.x) / `video#vp1-video1_html5_api`(2.x)로 영상 URL 추출.
+  2.x는 같은 요소로 `intro.mp4`를 먼저 재생하므로 인트로 src는 본 영상으로 취급하지 않는다. 변경 시 Learning X 쪽 변경 확인 필요.
 - **SQLite 설정 저장소만 사용**: `.env` 기반 설정은 제거됨. 신규 설정 항목은 DB와 웹 설정 화면(`backend/api/routes/settings.py` + `frontend/js/settings.js`)에만 추가할 것.
 
 ## 설계 의도
@@ -275,7 +276,7 @@ CREATE TABLE IF NOT EXISTS playback_attempts (
 | 주차/강의 파싱 | `.xnmb-module-list`, `.xnmb-module_item-outer-wrapper` 등 `.xnmb-*` 클래스 |
 | 완료 여부 | `[class*='module_item-completed']` (completed / incomplete) |
 | 출석 상태 | `[class*='attendance_status']` (attendance / late / absent / excused) |
-| 비디오 | `video.vc-vplay-video1` |
+| 비디오 | `video.vc-vplay-video1` (1.x) / `video#vp1-video1_html5_api` (2.x, 인트로 `intro.mp4` 선재생) |
 
 ## Git 커밋 규칙
 

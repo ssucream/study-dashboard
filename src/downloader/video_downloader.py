@@ -176,7 +176,8 @@ async def extract_video_url(page: Page, lecture_url: str) -> str | None:
                         const videos = document.querySelectorAll('video');
                         for (const v of videos) {
                             const src = v.src || v.currentSrc || '';
-                            if (src && src.startsWith('http') && src.includes('.mp4')) return src;
+                            if (src && src.startsWith('http') && src.includes('.mp4')
+                                && !/\\b(intro|preloader)\\.mp4/.test(src)) return src;
                         }
                         return null;
                     }""")

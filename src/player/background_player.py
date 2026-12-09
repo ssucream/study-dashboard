@@ -34,7 +34,10 @@ _RESUME_BTN = ".confirm-ok-btn"
 _RESTART_BTN = ".confirm-cancel-btn"
 _DIALOG_SEL = ".confirm-msg-box"
 _PLAY_BTN = ".vc-front-screen-play-btn"
-_VIDEO_SEL = "video.vc-vplay-video1"
+# UniPlayer 1.x: video.vc-vplay-video1 / 2.x(video.js, 2026-12~): video#vp1-video1_html5_api
+_VIDEO_SEL = "video.vc-vplay-video1, video#vp1-video1_html5_api"
+# UniPlayer 2.x는 본 영상 전에 같은 video 요소로 인트로를 재생한다 — 본 영상으로 오인하면 안 됨
+_INTRO_MP4_RE = r"\b(intro|preloader)\.mp4"  # JS 정규식 리터럴에도 그대로 삽입되므로 '/' 금지
 _ATTENDANCE_MIN_RATIO = 0.9  # LMS 저장 진도가 이 비율 이상이어야 출석 인정으로 간주
 # GetTotalPage() 조회에 실패했을 때만 쓰는 폴백. 실측 총 페이지 수는 콘텐츠마다 다르다.
 _DEFAULT_TOTAL_PAGE = 15
@@ -150,7 +153,7 @@ async def _get_video_state(frame: Frame) -> dict | None:
     try:
         return await frame.evaluate(f"""() => {{
             const v = document.querySelector('{_VIDEO_SEL}');
-            if (!v) return null;
+            if (!v || /{_INTRO_MP4_RE}/.test(v.currentSrc || v.src || '')) return null;
             return {{
                 current: v.currentTime,
                 duration: v.duration || 0,
@@ -1108,6 +1111,7 @@ async def play_lecture(
     # 실제 MP4 요청 시점에 올바른 길이의 webm을 생성할 수 있다.
     _using_fake_video = False
     _fake_video_cache: list[bytes] = []  # 생성된 webm bytes 캐시 (재요청 대비)
+    _intro_fake_cache: list[bytes] = []  # 인트로/preloader용 1초 webm
     # fallback_duration을 mutable container로 공유:
     # _serve_fake 클로저(play_lecture 스코프)와 _play_lecture_inner의 교정 로직이
     # 같은 객체를 참조하도록 list[float]로 감쌈. [0]이 현재 duration.
@@ -1126,6 +1130,17 @@ async def play_lecture(
             # _sniffed_duration 우선: attendance_items 응답 스니핑으로 채워지며
             # preloader.mp4 요청보다 먼저 완료된다.
             # _shared_duration은 [2.5] 단계에서 meta/sniff 값으로 교정된다.
+            if re.search(_INTRO_MP4_RE, request.url):
+                # 인트로/코덱체크용 mp4에 본 영상 길이의 가짜를 주면 인트로를 그만큼 "시청"하게 된다
+                if not _intro_fake_cache:
+                    try:
+                        _intro_fake_cache.append(await _create_fake_webm(1))
+                    except Exception as e:
+                        log(f"[0] intro fake webm 생성 실패 ({e}) — 원본으로 폴백")
+                        await route.continue_()
+                        return
+                await route.fulfill(status=200, headers={"Content-Type": "video/webm"}, body=_intro_fake_cache[0])
+                return
             dur = _sniffed_duration[0] if _sniffed_duration else _shared_duration[0]
             if dur <= 0:
                 dur = 300  # 최소 5분 fallback (duration 미확정 시)
@@ -1586,6 +1601,9 @@ async def _play_lecture_inner(
         if info and info["duration"] > 0:
             log(f"    → 영상 시작 확인: duration={info['duration']:.1f}s")
             break
+        # UniPlayer 2.x는 인트로가 끝난 뒤에야 이어보기 다이얼로그를 띄운다 ([4b] 시점엔 아직 없음)
+        if await _dismiss_dialog(frame, restart=True):
+            log("    → 인트로 후 이어보기 다이얼로그 처리됨")
         await asyncio.sleep(0.5)
     else:
         log("[6] 타임아웃. 페이지 상태 진단:")
