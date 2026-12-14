@@ -51,9 +51,10 @@
         <form id="login-form" class="flex flex-col gap-4">
           <div class="flex flex-col gap-2">
             <label for="input-password" class="text-xs font-semibold text-slate-400 uppercase tracking-wider">비밀번호</label>
-            <input id="input-password" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요"
+            <input id="input-password" type="password" autocomplete="current-password" aria-describedby="password-rules" placeholder="비밀번호를 입력하세요"
               class="w-full px-4 py-3 bg-slate-900 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:border-indigo-500 transition-colors text-sm" />
           </div>
+          <ul id="password-rules" class="empty:hidden flex flex-col gap-1 text-xs"></ul>
           <div id="login-confirm-row" class="hidden flex flex-col gap-2">
             <label for="input-password-confirm" class="text-xs font-semibold text-slate-400 uppercase tracking-wider">비밀번호 확인</label>
             <input id="input-password-confirm" type="password" autocomplete="new-password" placeholder="비밀번호를 한 번 더 입력하세요"

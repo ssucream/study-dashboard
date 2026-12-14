@@ -89,7 +89,7 @@ torch는 `pyproject.toml`에 포함하지 않음 — Dockerfile에서 CPU wheel�
 - **대시보드 로그인과 LMS 연결의 분리**: 대시보드 접속은 앱 전용 비밀번호(`backend/api/routes/auth.py`)로,
   LMS 계정은 설정 화면의 LMS 계정 카드(`backend/api/routes/lms.py`)로 따로 다룬다. 대시보드 세션은 브라우저별
   쿠키이고 발급 12시간 뒤 만료되며 메모리 전용이라 백엔드 재시작 시 사라진다. 대시보드 로그아웃·만료는 LMS
-  연결과 자동 모드를 건드리지 않는다. 최초 접속 시 비밀번호를 지정하고 scrypt 해시만 DB에 저장한다
+  연결과 자동 모드를 건드리지 않는다. 최초 접속 시 비밀번호(8자 이상, 영문 대·소문자·숫자·특수문자 모두 포함)를 지정하고 scrypt 해시만 DB에 저장한다
   (분실 시 DB의 `APP_PASSWORD_HASH`를 비우면 다시 지정할 수 있다).
   `require_login`은 `backend/main.py`가 auth 외 모든 라우터에 걸고, LMS가 필요한 라우트만 `require_lms()`(409)를
   부른다. **401은 대시보드 로그인 만료에만 쓴다** — 프런트가 401을 받으면 로그인 화면으로 보낸다.

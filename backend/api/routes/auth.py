@@ -1,6 +1,7 @@
 """대시보드 로그인 — LMS 계정과 무관한 앱 전용 비밀번호."""
 
 import asyncio
+import re
 
 from backend.api.auth_dep import SESSION_COOKIE, create_session, end_session, is_valid_session
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -12,7 +13,14 @@ from src.crypto import hash_password, verify_password
 router = APIRouter()
 
 _PASSWORD_KEY = "APP_PASSWORD_HASH"
-_MIN_PASSWORD_LENGTH = 8
+# frontend/js/app.js의 PASSWORD_RULES와 같은 조건을 유지한다
+_PASSWORD_RULES = {
+    "8자 이상": r"(?s).{8,}",
+    "영문 대문자": r"[A-Z]",
+    "영문 소문자": r"[a-z]",
+    "숫자": r"[0-9]",
+    "특수문자": r"[!-/:-@\[-`{-~]",
+}
 _FAILED_LOGIN_DELAY_SECONDS = 1.0
 # 비밀번호 확인을 직렬화한다 — 실패 지연과 합쳐 무차별 대입을 초당 1회로 제한한다.
 _password_lock = asyncio.Lock()
@@ -36,8 +44,9 @@ def _start_session(request: Request, response: Response) -> None:
 @router.post("/setup")
 async def setup(req: PasswordRequest, request: Request, response: Response):
     """최초 접속 시 1회 대시보드 비밀번호를 지정한다."""
-    if len(req.password) < _MIN_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"비밀번호는 {_MIN_PASSWORD_LENGTH}자 이상이어야 합니다.")
+    unmet = [name for name, pattern in _PASSWORD_RULES.items() if not re.search(pattern, req.password)]
+    if unmet:
+        raise HTTPException(status_code=400, detail=f"비밀번호 조건이 부족합니다: {', '.join(unmet)}")
     async with _password_lock:
         if db.get(_PASSWORD_KEY):
             raise HTTPException(status_code=409, detail="비밀번호가 이미 설정되어 있습니다. 로그인하세요.")
