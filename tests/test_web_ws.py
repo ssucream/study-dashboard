@@ -5,26 +5,21 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
+from backend.api.auth_dep import SESSION_COOKIE, create_session, end_session
 from backend.api.routes.ws import ws_status
-from backend.api.state import app_state
 
 
-class _FakeScraper:
-    pass
-
-
-@pytest.fixture(autouse=True)
-def reset_state():
-    app_state.scraper = None
-    yield
-    app_state.scraper = None
+def _logged_in_ws() -> AsyncMock:
+    ws = AsyncMock()
+    ws.cookies = {SESSION_COOKIE: create_session()}
+    return ws
 
 
 @pytest.mark.asyncio
 async def test_ws_status_rejects_unauthenticated():
     """회귀 테스트: 로그인하지 않은 상태에서는 /ws/status 연결을 수락하지 말고 거부해야 한다."""
     ws = AsyncMock()
-    app_state.scraper = None
+    ws.cookies = {}
 
     await ws_status(ws)
 
@@ -36,8 +31,7 @@ async def test_ws_status_rejects_unauthenticated():
 @pytest.mark.asyncio
 async def test_ws_status_accepts_authenticated_and_streams():
     """인증된 상태에서는 연결을 수락하고 상태 payload를 push해야 한다."""
-    app_state.scraper = _FakeScraper()
-    ws = AsyncMock()
+    ws = _logged_in_ws()
 
     async def fake_send_text(data):
         json.loads(data)  # 유효한 JSON이어야 함
@@ -55,14 +49,13 @@ async def test_ws_status_accepts_authenticated_and_streams():
 
 @pytest.mark.asyncio
 async def test_ws_status_closes_when_session_lost_mid_stream(monkeypatch):
-    """회귀 테스트: 스트리밍 도중 세션이 끊기면(예: 강제 로그아웃) 다음 루프에서
+    """회귀 테스트: 스트리밍 도중 세션이 끊기면(만료·로그아웃) 다음 루프에서
     연결을 닫아 프런트가 폴링으로 전환하고 로그인 화면으로 돌아갈 수 있게 한다."""
-    app_state.scraper = _FakeScraper()
-    ws = AsyncMock()
+    ws = _logged_in_ws()
 
     async def fake_sleep(_seconds):
         # 다음 루프 진입 전 세션 소실을 시뮬레이션한다.
-        app_state.scraper = None
+        end_session(ws.cookies[SESSION_COOKIE])
 
     monkeypatch.setattr("backend.api.routes.ws.asyncio.sleep", fake_sleep)
 

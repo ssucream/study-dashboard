@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from backend.api.auth_dep import require_auth
 from backend.api.summary_store import (
     list_summaries,
     read_summary,
@@ -17,14 +16,12 @@ router = APIRouter()
 
 @router.get("")
 async def get_summaries_list():
-    require_auth()
     return {"summaries": list_summaries()}
 
 
 @router.get("/transcript/{transcript_id}/download")
 async def download_transcript(transcript_id: str):
     """STT 원문 텍스트 파일을 다운로드한다."""
-    require_auth()
     try:
         path = transcript_path_from_id(transcript_id)
     except ValueError as e:
@@ -37,7 +34,6 @@ async def download_transcript(transcript_id: str):
 @router.get("/transcript/{transcript_id}")
 async def get_transcript(transcript_id: str):
     """STT 원문(txt) 내용을 반환한다. 요약 시 원본이 삭제됐으면 404."""
-    require_auth()
     try:
         return read_transcript(transcript_id)
     except ValueError as e:
@@ -51,7 +47,6 @@ async def download_summary(summary_id: str):
     """요약 파일을 다운로드한다."""
     from backend.api.summary_store import _decode_summary_id
 
-    require_auth()
     try:
         path = Path(_decode_summary_id(summary_id))
     except ValueError as e:
@@ -63,7 +58,6 @@ async def download_summary(summary_id: str):
 
 @router.get("/{summary_id}")
 async def get_summary(summary_id: str):
-    require_auth()
     try:
         return read_summary(summary_id)
     except ValueError as e:

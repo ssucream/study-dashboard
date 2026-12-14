@@ -1,5 +1,5 @@
 // 세션 만료로 인한 401을 감지했을 때 앱에 알리는 콜백. 로그인 요청 자체의 401
-// (아이디/비밀번호 오류)은 이미 로그인 화면에 있으므로 대상에서 제외한다.
+// (비밀번호 오류)은 이미 로그인 화면에 있으므로 대상에서 제외한다.
 let _onUnauthorized = null;
 
 export function setUnauthorizedHandler(fn) {

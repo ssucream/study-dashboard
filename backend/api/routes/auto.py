@@ -5,7 +5,7 @@ import logging
 from contextlib import suppress
 from datetime import datetime, timedelta
 
-from backend.api.auth_dep import require_auth
+from backend.api.auth_dep import require_lms
 from backend.api.session_guard import force_logout_on_session_loss, is_unrecoverable_session_loss
 from backend.api.state import PlaybackProgress, app_state, scraper_lock
 from backend.api.task_manager import ManagedTask, task_manager
@@ -387,10 +387,10 @@ async def _run_auto_cycle() -> None:
         _write_playback_log,
     )
 
-    from src.player.background_player import play_lecture
+    from src.player.background_player import SESSION_LOST_ERROR, play_lecture
 
     if not app_state.scraper:
-        app_state.auto.error = "로그인 상태가 아닙니다."
+        app_state.auto.error = "LMS에 연결되어 있지 않습니다."
         app_state.auto.enabled = False
         return
 
@@ -410,7 +410,7 @@ async def _run_auto_cycle() -> None:
     except Exception as e:
         if is_unrecoverable_session_loss(app_state.scraper, e):
             await force_logout_on_session_loss(app_state.scraper)
-            app_state.auto.error = "로그인 세션이 만료되어 로그아웃되었습니다. 다시 로그인해주세요."
+            app_state.auto.error = "LMS 세션이 만료되어 연결이 끊어졌습니다. 설정에서 LMS 계정을 다시 연결하세요."
             app_state.auto.enabled = False
         else:
             app_state.auto.error = f"강의 목록 갱신 실패: {e}"
@@ -512,6 +512,8 @@ async def _run_auto_cycle() -> None:
                 verify_fn=_make_verify_fn(course, lec),
             )
             _on_progress(final_state)
+            if final_state.error == SESSION_LOST_ERROR and app_state.scraper:
+                app_state.scraper.mark_session(False)
 
             if final_state.cancelled:
                 # 재생이 취소됨 → 이번 세션의 자동 루프는 멈추되, 지속 상태(DB)는 건드리지
@@ -706,7 +708,6 @@ def resume_persisted_auto() -> bool:
 
 @router.get("/status")
 async def auto_status():
-    require_auth()
     from src import playback_ledger
 
     a = app_state.auto
@@ -732,7 +733,6 @@ class SuppressionReset(BaseModel):
 @router.get("/suppressions")
 async def list_suppressions():
     """반복 실패로 자동 재시도에서 제외된 강의 목록."""
-    require_auth()
     from src import playback_ledger
 
     return {"suppressions": playback_ledger.list_suppressed()}
@@ -741,7 +741,6 @@ async def list_suppressions():
 @router.delete("/suppressions")
 async def reset_suppressions(req: SuppressionReset | None = None):
     """억제를 해제한다. body가 비어 있으면 전체 해제."""
-    require_auth()
     from src import playback_ledger
 
     course_id = req.course_id if req else None
@@ -754,7 +753,7 @@ async def reset_suppressions(req: SuppressionReset | None = None):
 
 @router.post("/start")
 async def auto_start(req: AutoStartRequest):
-    require_auth()
+    require_lms()
 
     hours = sorted(set(req.schedule_hours))
     if not hours or any(h < 0 or h > 23 for h in hours):
@@ -793,7 +792,6 @@ class AutoScheduleUpdate(BaseModel):
 
 @router.put("/schedule")
 async def update_schedule(req: AutoScheduleUpdate):
-    require_auth()
     hours = sorted(set(req.schedule_hours))
     if not hours or any(h < 0 or h > 23 for h in hours):
         raise HTTPException(status_code=422, detail="스케줄 시간은 0~23 사이 값이어야 합니다.")
@@ -805,7 +803,6 @@ async def update_schedule(req: AutoScheduleUpdate):
 
 @router.post("/stop")
 async def auto_stop():
-    require_auth()
     app_state.auto.enabled = False
 
     # 사용자가 명시적으로 중지 → 재로그인해도 복원하지 않도록 지속 상태를 끈다

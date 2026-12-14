@@ -41,32 +41,42 @@ async function checkAuth() {
   try {
     const res = await api('GET', '/api/auth/status');
     if (res.authenticated) {
-      showApp(res.user_id);
+      showApp();
     } else {
-      showLogin();
+      showLogin(res.setup_required);
     }
   } catch {
     showLogin();
   }
 }
 
-function showLogin() {
+let _setupMode = false;   // 비밀번호가 아직 없는 최초 접속
+
+function showLogin(setupRequired = false) {
+  _setupMode = setupRequired;
   $('#page-login').classList.remove('hidden');
   $('#app-shell').classList.add('hidden');
-  $('#input-user-id').value = '';
+  $('#login-title').textContent = setupRequired ? '비밀번호 설정' : '로그인';
+  $('#login-hint').textContent = setupRequired
+    ? '대시보드에 접속할 때 사용할 비밀번호를 정하세요 (8자 이상). LMS 계정은 로그인 후 설정에서 연결합니다.'
+    : '대시보드 비밀번호를 입력하세요.';
+  $('#login-confirm-row').classList.toggle('hidden', !setupRequired);
+  $('#input-password').autocomplete = setupRequired ? 'new-password' : 'current-password';
+  $('#btn-login').textContent = setupRequired ? '설정하고 시작' : '로그인';
   $('#input-password').value = '';
+  $('#input-password-confirm').value = '';
   $('#login-error').classList.add('hidden');
-  state.deadlineChecked = false;
-  state.userId = '';
+  state.loggedIn = false;
+  stopLmsPolling();
   stopStatusWs();
   stopAllDownloadTaskPolling();
 }
 
-// 세션이 실행 도중 만료돼 백엔드가 강제 로그아웃 처리한 경우, 폴링/WS가 받는 401을
-// 감지해 조용히 실패하는 대신 로그인 화면으로 되돌린다.
+// 대시보드 세션이 만료된 경우, 폴링/WS가 받는 401을 감지해 조용히 실패하는 대신 로그인 화면으로 되돌린다.
 setUnauthorizedHandler(() => {
-  if (!state.userId) return;
-  showLogin();
+  if (!state.loggedIn) return;
+  state.loggedIn = false;
+  checkAuth();   // 비밀번호가 초기화됐을 수도 있어 설정/로그인 화면을 다시 판단한다
 });
 
 async function checkVersion() {
@@ -81,52 +91,46 @@ async function checkVersion() {
   } catch {}
 }
 
-function showApp(userId) {
-  state.userId = userId;
+function showApp() {
+  state.loggedIn = true;
   $('#page-login').classList.add('hidden');
   $('#app-shell').classList.remove('hidden');
-  $('#sidebar-user-id').textContent = userId;
   loadAppSettings()
-    .then(s => {
-      _checkSettingsBanner(s);
-      if (!state.deadlineChecked) {
-        api('POST', '/api/deadline/check')
-          .then(() => { state.deadlineChecked = true; })
-          .catch(() => {});
-      }
-    })
+    .then(s => _checkSettingsBanner(s))
     .catch(() => {});
   navigate('dashboard');
   startStatusWs();
+  startLmsPolling();
   checkVersion().catch(() => {});
 }
 
 // 로그인 폼
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const userId = $('#input-user-id').value.trim();
   const password = $('#input-password').value;
-  if (!userId || !password) {
-    $('#login-error').textContent = '학번과 비밀번호를 모두 입력하세요.';
+  const showError = (msg) => {
+    $('#login-error').textContent = msg;
     $('#login-error').classList.remove('hidden');
-    return;
+  };
+  if (!password) return showError('비밀번호를 입력하세요.');
+  if (_setupMode && password !== $('#input-password-confirm').value) {
+    return showError('비밀번호가 서로 다릅니다.');
   }
 
   const btn = $('#btn-login');
   btn.disabled = true;
-  btn.textContent = '로그인 중...';
   $('#login-error').classList.add('hidden');
 
   try {
-    const res = await api('POST', '/api/auth/login', { user_id: userId, password }, 60000);
-    showApp(res.user_id);
+    await api('POST', _setupMode ? '/api/auth/setup' : '/api/auth/login', { password }, 60000);
+    showApp();
   } catch (err) {
-    $('#login-error').textContent = err.message;
-    $('#login-error').classList.remove('hidden');
-    alert(err.message);
+    // 다른 브라우저가 비밀번호를 설정·초기화했으면 화면 모드를 맞춘다
+    const s = await api('GET', '/api/auth/status').catch(() => null);
+    if (s && s.setup_required !== _setupMode) showLogin(s.setup_required);
+    showError(err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = '로그인';
   }
 });
 
@@ -135,6 +139,83 @@ $('#btn-logout').addEventListener('click', async () => {
   await api('POST', '/api/auth/logout').catch(() => {});
   state.courses = [];
   showLogin();
+});
+
+// ═══════════════════════════════════════════════════════════════
+// LMS 연결
+// ═══════════════════════════════════════════════════════════════
+let _lmsTimer = null;
+
+function startLmsPolling() {
+  stopLmsPolling();
+  refreshLmsStatus();
+  _lmsTimer = setInterval(refreshLmsStatus, 10000);
+}
+
+function stopLmsPolling() {
+  clearInterval(_lmsTimer);
+  state.lmsConnected = null;
+}
+
+async function refreshLmsStatus() {
+  let lms;
+  try { lms = await api('GET', '/api/lms/status'); } catch { return; }
+  if (!state.loggedIn) return;
+
+  $$('.lms-status').forEach(el => {
+    el.textContent = lms.connected ? '● connection' : '● disconnect';
+    el.classList.remove('text-slate-500');
+    el.classList.toggle('text-emerald-400', lms.connected);
+    el.classList.toggle('text-red-400', !lms.connected);
+  });
+  $('#sidebar-user-id').textContent = lms.user_id || 'LMS 계정 없음';
+  $('#lms-form').classList.toggle('hidden', lms.connected);
+  // 세션이 만료돼도 계정이 남아 있으면 자동 재로그인을 계속 시도하므로 해제할 수 있어야 한다
+  $('#lms-connected').classList.toggle('hidden', !lms.user_id);
+  $('#lms-connected-user').textContent = `학번 ${lms.user_id}`;
+
+  const previous = state.lmsConnected;
+  state.lmsConnected = lms.connected;
+  if (previous === lms.connected) return;
+  _checkSettingsBanner();
+  if (previous !== null) {
+    state.courses = [];
+    loadStats();
+  }
+  if (lms.connected) api('POST', '/api/deadline/check').catch(() => {});
+}
+
+function _showLmsError(msg) {
+  $('#lms-error').textContent = msg;
+  $('#lms-error').classList.toggle('hidden', !msg);
+}
+
+$('#lms-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#btn-lms-connect');
+  btn.disabled = true;
+  btn.textContent = '연결 중...';
+  _showLmsError('');
+  try {
+    await api('POST', '/api/lms/connect', {
+      user_id: $('#lms-user-id').value.trim(),
+      password: $('#lms-password').value,
+    }, 60000);
+  } catch (err) {
+    _showLmsError(err.message);
+  } finally {
+    $('#lms-password').value = '';
+    btn.disabled = false;
+    btn.textContent = '연결';
+  }
+  refreshLmsStatus();
+});
+
+$('#btn-lms-disconnect').addEventListener('click', async () => {
+  if (!confirm('LMS 연결을 해제할까요? 진행 중인 재생과 자동 모드가 멈춥니다.')) return;
+  _showLmsError('');
+  await api('POST', '/api/lms/disconnect').catch(err => _showLmsError(err.message));
+  refreshLmsStatus();
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -163,7 +244,7 @@ function startStatusWs() {
   };
   _ws.onclose = () => {
     _ws = null;
-    if (state.userId) setTimeout(() => { startPolling(); startAutoPolling(); }, 3000);
+    if (state.loggedIn) setTimeout(() => { startPolling(); startAutoPolling(); }, 3000);
   };
   _ws.onerror = () => {};
 }
@@ -1308,6 +1389,7 @@ $('#btn-refresh-logs').addEventListener('click', () => loadLogs());
 function _checkSettingsBanner(settings) {
   const s = settings || state.settings;
   const missing = [];
+  if (state.lmsConnected === false) missing.push('LMS 연결 필요');
   const hasAiKey = { gemini: s.HAS_GOOGLE_API_KEY, openai: s.HAS_OPENAI_API_KEY, openrouter: s.HAS_OPENROUTER_API_KEY, ssu: s.HAS_SSU_API_KEY }[s.AI_AGENT || 'gemini'];
   if (s.AI_ENABLED === 'true' && !hasAiKey) missing.push('AI 요약 API 키 미설정');
   if (s.TELEGRAM_ENABLED === 'true' && !s.HAS_TELEGRAM_BOT_TOKEN) missing.push('텔레그램 봇 토큰 미설정');

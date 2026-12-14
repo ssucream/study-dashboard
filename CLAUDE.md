@@ -70,30 +70,39 @@ torch는 `pyproject.toml`에 포함하지 않음 — Dockerfile에서 CPU wheel�
   잔여 상태가 누적돼 사이클당 첫 강의만 출석 처리되던 버그가 재발한다.
 - **재시도 억제**: `src/playback_ledger.py` — 출석 미반영이 `AUTO_MAX_RETRY_PER_LECTURE`회
   반복되면 자동 모드 pending에서 제외하고 텔레그램으로 1회 알린다. 웹 UI에서 해제 가능.
-  `logout()`은 실행 중이던 자동 재생 task는 취소하지만 `AUTO_ENABLED` 지속 상태는 끄지 않으므로,
-  재로그인 시 `resume_persisted_auto()`가 즉시 같은 강의를 다시 시도할 수 있다. 재생 도중
+  LMS 연결 해제(`lms.disconnect()`)는 실행 중이던 자동 재생 task는 취소하지만 `AUTO_ENABLED` 지속 상태는 끄지 않으므로,
+  다시 연결하면 `resume_persisted_auto()`가 즉시 같은 강의를 다시 시도할 수 있다. 재생 도중
   취소(`asyncio.CancelledError`)되면 `RESULT_INTERRUPTED`를 기록해 억제 카운트에는 넣지 않되
-  `_INTERRUPT_COOLDOWN_SECONDS`(5분) 동안 pending에서 제외한다 — 로그인/로그아웃이 짧은 시간
+  `_INTERRUPT_COOLDOWN_SECONDS`(5분) 동안 pending에서 제외한다 — 연결/해제가 짧은 시간
   안에 반복돼도 완주하지 못한 같은 강의만 계속 재시도하는 것처럼 보이는 문제를 막기 위함.
 - **자동 모드**: `backend/api/routes/auto.py` — 미완료 강의 일괄 재생 + 스케줄 실행.
-  자동 루프는 `app_state.scraper`(로그인으로 생성되는 프로세스 메모리 싱글턴)에 의존하므로,
+  자동 루프는 `app_state.scraper`(LMS 연결로 생성되는 프로세스 메모리 싱글턴)에 의존하므로,
   백엔드가 재시작되면(재배포·크래시·호스트 재부팅) 이 루프도 함께 사라진다. 학번/비밀번호는
-  DB에 저장하지 않으므로 자격증명으로 자동 로그인해 되살릴 수는 없다 — 대신 로그인 성공 시
+  DB에 저장하지 않으므로 자격증명으로 자동 로그인해 되살릴 수는 없다 — 대신 LMS 연결 성공 시
   Playwright 세션 쿠키(storage_state)를 암호화해 저장해두고(`Config.save_session_state`),
   `backend/main.py`의 `_resume_auto_from_saved_session()`이 부팅 시 그 쿠키로 로그인 없이
   세션을 복원해본다. 쿠키가 이미 만료됐으면 조용히 포기하고 텔레그램으로만 알린 뒤 기존처럼
   수동 로그인을 기다린다. 자동 루프가 주기적으로 브라우저를 재시작할 때마다
-  `_snapshot_session()`으로 쿠키를 다시 저장해 최신 상태를 유지하고, 명시적 로그아웃 시에는
+  `_snapshot_session()`으로 쿠키를 다시 저장해 최신 상태를 유지하고, 명시적 LMS 연결 해제 시에는
   `Config.clear_session_state()`로 저장된 쿠키까지 지워 다음 재개는 반드시 수동 로그인을
   거치게 한다. 쿠키 탈취 시 비밀번호 없이도 세션을 하이재킹할 수 있다는 트레이드오프가 있다.
+- **대시보드 로그인과 LMS 연결의 분리**: 대시보드 접속은 앱 전용 비밀번호(`backend/api/routes/auth.py`)로,
+  LMS 계정은 설정 화면의 LMS 계정 카드(`backend/api/routes/lms.py`)로 따로 다룬다. 대시보드 세션은 브라우저별
+  쿠키이고 발급 12시간 뒤 만료되며 메모리 전용이라 백엔드 재시작 시 사라진다. 대시보드 로그아웃·만료는 LMS
+  연결과 자동 모드를 건드리지 않는다. 최초 접속 시 비밀번호를 지정하고 scrypt 해시만 DB에 저장한다
+  (분실 시 DB의 `APP_PASSWORD_HASH`를 비우면 다시 지정할 수 있다).
+  `require_login`은 `backend/main.py`가 auth 외 모든 라우터에 걸고, LMS가 필요한 라우트만 `require_lms()`(409)를
+  부른다. **401은 대시보드 로그인 만료에만 쓴다** — 프런트가 401을 받으면 로그인 화면으로 보낸다.
+  connection/disconnect 표시는 `CourseScraper.session_alive`(마지막으로 확인한 LMS 세션 상태)를 따른다.
 - **세션 주기 점검**: `backend/api/session_guard.py:session_watchdog_loop()` — lifespan에서 1분마다 깨어나
   `SESSION_CHECK_ENABLED`/`SESSION_CHECK_INTERVAL_MINUTES`(30~360분, 30분 단위) 설정에 따라
   새 page로 대시보드에 접속해 세션을 확인한다(keepalive 겸용). 살아있으면 쿠키를 재저장하고
   (재생 중이 아니면) 대시보드 과목·강의 목록(`app_state.courses/details`)도 다시 스크래핑해
   스케줄 회차 사이에도 제출·시청 상태가 반영되게 한다(실패 시 기존 목록 유지).
-  만료 시 학번/비밀번호가 메모리에 있으면 재로그인, 없으면(쿠키 복원 세션) `force_logout_on_session_loss()`로
-  강제 로그아웃 후 텔레그램 알림. `scraper_lock`이 잡혀 있으면 그 회차는 건너뛰고, 접속 오류는 로그아웃시키지 않는다.
-- **마감 알림**: `src/notifier/deadline_checker.py` — 로그인 직후 마감 임박 항목 텔레그램 알림.
+  만료 시 학번/비밀번호가 메모리에 있으면 재로그인하고, 실패하면 disconnect로 표시한 뒤 텔레그램으로 1회 알리고
+  다음 회차에 재시도한다. 없으면(쿠키 복원 세션) `force_logout_on_session_loss()`로 LMS 연결만 해제하고 알린다.
+  `scraper_lock`이 잡혀 있으면 그 회차는 건너뛰고, 접속 오류는 연결을 해제하지 않는다.
+- **마감 알림**: `src/notifier/deadline_checker.py` — LMS 연결 직후 마감 임박 항목 텔레그램 알림.
   대상은 대시보드의 "재생 필요/제출 필요"와 동일한 `LectureItem.needs_watch`(미시청 영상)/
   `needs_submission`(미제출 과제·퀴즈)뿐이다. 기타·파일·위키·Zoom·토론은 완료 처리할 방법이
   없어 영원히 `incomplete`로 남으므로 대상에서 제외한다.
@@ -110,13 +119,14 @@ study-dashboard/
 │   ├── Dockerfile
 │   ├── main.py                           # 앱 진입점 — 라우터 등록, lifespan(DB init·Config.load·Task 복원)
 │   └── api/
-│       ├── auth_dep.py                   # 로그인 세션 의존성
-│       ├── state.py                      # 로그인 세션(scraper) 프로세스 싱글턴
+│       ├── auth_dep.py                   # 대시보드 세션 쿠키 + require_login/require_lms
+│       ├── state.py                      # LMS 세션(scraper) 프로세스 싱글턴
 │       ├── task_manager.py               # 다운로드/재생/자동모드 Task 생명주기 + SQLite 영속화
 │       ├── summary_store.py              # 요약 마크다운 파일 저장/조회
 │       ├── validators.py
 │       └── routes/
-│           ├── auth.py                   # 로그인/로그아웃
+│           ├── auth.py                   # 대시보드 비밀번호 설정/로그인/로그아웃
+│           ├── lms.py                    # LMS 계정 연결/해제/상태
 │           ├── courses.py                # 과목/주차/강의 목록
 │           ├── player.py                 # 단일 강의 재생 + 후처리 파이프라인
 │           ├── auto.py                   # 자동 모드 (일괄 재생 + 스케줄)
@@ -230,8 +240,9 @@ CREATE TABLE IF NOT EXISTS playback_attempts (
 |----|------|------|
 | `LMS_USER_ID` | 학번 (메모리 세션 전용, DB 저장 금지) | — |
 | `LMS_PASSWORD` | 비밀번호 (메모리 세션 전용, DB 저장 금지) | — |
+| `APP_PASSWORD_HASH` | 대시보드 비밀번호의 scrypt 해시 (최초 접속 시 지정, 앱이 관리) | — |
 | `PLAYBACK_VERIFY_ENABLED` | 재생 완료 후 LMS 강의 목록 재스크래핑으로 출석 반영 재검증 (비상 스위치). **재검증만** 끈다 — `_extract_watched_seconds` 우선순위와 `total_page` 산출 변경은 되돌리지 않으므로, 그 롤백은 해당 커밋 revert가 필요하다 | `true` / `false` |
-| `SESSION_CHECK_ENABLED` | 로그인 세션 주기 점검 (만료 시 텔레그램 알림) | `true` / `false` |
+| `SESSION_CHECK_ENABLED` | LMS 세션 주기 점검 (만료 시 텔레그램 알림) | `true` / `false` |
 | `SESSION_CHECK_INTERVAL_MINUTES` | 세션 점검 주기(분). 30분 단위, 30~360으로 정규화 | `30` |
 | `AUTO_MAX_RETRY_PER_LECTURE` | 자동 모드의 강의당 최대 재시도 횟수. 초과 시 pending에서 제외하고 1회 알림. `0`=무제한 | `3` |
 | `DOWNLOAD_ENABLED` | 영상 다운로드 사용 여부 | `true` / `false` |
@@ -262,7 +273,7 @@ CREATE TABLE IF NOT EXISTS playback_attempts (
 | `TELEGRAM_NOTIFY_ERROR` | 오류 발생 알림 발송 여부 | `true` / `false` |
 | `TELEGRAM_NOTIFY_DEADLINE` | 마감 임박 알림 발송 여부 | `true` / `false` |
 | `TELEGRAM_DEADLINE_THRESHOLDS` | 마감 알림 발송 시점 (마감 전, 시간 단위 CSV) | `168,72,24,12` |
-| `AUTO_ENABLED` | 자동 모드 지속 상태 (앱이 관리, 재로그인 시 복원용) — `자동 모드 중지` 버튼으로만 `false`가 되며 로그아웃·재시작은 유지 | `true` / `false` |
+| `AUTO_ENABLED` | 자동 모드 지속 상태 (앱이 관리, LMS 재연결 시 복원용) — `자동 모드 중지` 버튼으로만 `false`가 되며 로그아웃·재시작은 유지 | `true` / `false` |
 | `AUTO_SCHEDULE_HOURS` | 자동 모드 스케줄 시각 (CSV, 앱이 관리) | `9,13,18,23` |
 
 ## Learning X 기술 메모
@@ -299,4 +310,4 @@ CREATE TABLE IF NOT EXISTS playback_attempts (
 - `db/` — 설정 DB(`app.db`). **절대 커밋 금지** (`db/.gitkeep`만 추적)
 - `downloads/` — 다운로드/변환/요약 산출물. **절대 커밋 금지** (`downloads/.gitkeep`만 추적)
 
-**민감 정보 처리**: 학번/비밀번호는 자동 로그인을 방지하기 위해 DB에 저장하지 않고 현재 프로세스 메모리에만 유지한다. API 키와 텔레그램 토큰은 `crypto.py`로 암호화되어 DB에 저장되며 평문으로 저장되지 않는다. 단, 로그인 세션 쿠키(`LMS_SESSION_STATE`)는 백엔드 재시작 후에도 자동 모드가 무인으로 재개될 수 있도록 암호화해 저장한다 — 비밀번호 자체는 아니지만, 탈취 시 재로그인 없이 세션을 하이재킹할 수 있는 새로운 보안 트레이드오프이므로 유출 시 즉시 로그아웃(쿠키 폐기)하고 재로그인해야 한다.
+**민감 정보 처리**: 학번/비밀번호는 자동 로그인을 방지하기 위해 DB에 저장하지 않고 현재 프로세스 메모리에만 유지한다. API 키와 텔레그램 토큰은 `crypto.py`로 암호화되어 DB에 저장되며 평문으로 저장되지 않는다. 단, 로그인 세션 쿠키(`LMS_SESSION_STATE`)는 백엔드 재시작 후에도 자동 모드가 무인으로 재개될 수 있도록 암호화해 저장한다 — 비밀번호 자체는 아니지만, 탈취 시 재로그인 없이 세션을 하이재킹할 수 있는 새로운 보안 트레이드오프이므로 유출 시 즉시 설정에서 LMS 연결을 해제(쿠키 폐기)하고 다시 연결해야 한다. 대시보드 로그아웃만으로는 쿠키가 지워지지 않는다.

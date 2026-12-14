@@ -27,6 +27,10 @@ const LOG_EVENT_LABELS = {
 const LOG_ACTION_LABELS = {
   login: '로그인',
   logout: '로그아웃',
+  password_setup: '비밀번호 설정',
+  lms_connect: 'LMS 연결',
+  lms_disconnect: 'LMS 연결 해제',
+  session_expired: 'LMS 세션 만료',
   update: '설정 변경',
   play_start: '재생 시작',
   play_complete: '재생 완료',

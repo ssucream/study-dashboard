@@ -1,204 +1,91 @@
-import asyncio
-import logging
-from contextlib import suppress
+"""대시보드 로그인 — LMS 계정과 무관한 앱 전용 비밀번호."""
 
-from backend.api.state import app_state, scraper_lock
-from backend.api.task_manager import task_manager
-from fastapi import APIRouter, HTTPException
+import asyncio
+
+from backend.api.auth_dep import SESSION_COOKIE, create_session, end_session, is_valid_session
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from src import event_log
+from src import db, event_log
+from src.crypto import hash_password, verify_password
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
-_LOGIN_TIMEOUT_SECONDS = 45
-_CLOSE_TIMEOUT_SECONDS = 10
+_PASSWORD_KEY = "APP_PASSWORD_HASH"
+_MIN_PASSWORD_LENGTH = 8
+_FAILED_LOGIN_DELAY_SECONDS = 1.0
+# 비밀번호 확인을 직렬화한다 — 실패 지연과 합쳐 무차별 대입을 초당 1회로 제한한다.
+_password_lock = asyncio.Lock()
 
 
-class LoginRequest(BaseModel):
-    user_id: str
+class PasswordRequest(BaseModel):
     password: str
 
 
-async def _close_scraper(scraper) -> None:
-    """Playwright 정리를 bounded timeout 안에서 시도한다."""
-    with suppress(Exception):
-        await asyncio.wait_for(scraper.close(), timeout=_CLOSE_TIMEOUT_SECONDS)
+def _start_session(request: Request, response: Response) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        create_session(),
+        httponly=True,
+        samesite="strict",
+        # nginx(HTTPS) 경유가 아닌 로컬 HTTP 직접 접속에서는 Secure 쿠키가 저장되지 않는다
+        secure=request.headers.get("x-forwarded-proto") == "https",
+    )
 
 
-def _consume_task_exception(task: asyncio.Task) -> None:
-    """Background task 예외를 회수해 'never retrieved' 경고를 방지한다."""
-    with suppress(asyncio.CancelledError, Exception):
-        task.result()
-
-
-async def _start_scraper_with_timeout(scraper) -> None:
-    """로그인 시작을 timeout으로 감싸되, 취소 완료를 기다리느라 응답을 지연하지 않는다."""
-    task = asyncio.create_task(scraper.start())
-    done, pending = await asyncio.wait({task}, timeout=_LOGIN_TIMEOUT_SECONDS)
-    if pending:
-        task.cancel()
-        task.add_done_callback(_consume_task_exception)
-        cleanup_task = asyncio.create_task(_close_scraper(scraper))
-        cleanup_task.add_done_callback(_consume_task_exception)
-        raise TimeoutError
-    await next(iter(done))
+@router.post("/setup")
+async def setup(req: PasswordRequest, request: Request, response: Response):
+    """최초 접속 시 1회 대시보드 비밀번호를 지정한다."""
+    if len(req.password) < _MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"비밀번호는 {_MIN_PASSWORD_LENGTH}자 이상이어야 합니다.")
+    async with _password_lock:
+        if db.get(_PASSWORD_KEY):
+            raise HTTPException(status_code=409, detail="비밀번호가 이미 설정되어 있습니다. 로그인하세요.")
+        db.set(_PASSWORD_KEY, await asyncio.to_thread(hash_password, req.password))
+    event_log.record_event(
+        event_type="auth", action="password_setup", status="success", message="대시보드 비밀번호 설정"
+    )
+    _start_session(request, response)
+    return {"success": True}
 
 
 @router.post("/login")
-async def login(req: LoginRequest):
-    from src.scraper.course_scraper import CourseScraper
-
-    # 진행 중인 스크래핑(자동 모드 사이클 등)이 있으면 끝나기를 기다린 뒤 교체한다.
-    # 락 없이 이전 scraper를 닫으면 실행 중이던 fetch_all_details가 TargetClosedError로
-    # 끊겨 과목 상세 일부가 유실된다.
-    scraper = CourseScraper(username=req.user_id, password=req.password)
-    try:
-        async with scraper_lock:
-            if app_state.scraper:
-                await _close_scraper(app_state.scraper)
-                app_state.scraper = None
-            await _start_scraper_with_timeout(scraper)
-    except TimeoutError:
-        await _close_scraper(scraper)
+async def login(req: PasswordRequest, request: Request, response: Response):
+    async with _password_lock:
+        stored = db.get(_PASSWORD_KEY)
+        if not stored:
+            raise HTTPException(status_code=409, detail="비밀번호를 먼저 설정하세요.")
+        ok = await asyncio.to_thread(verify_password, req.password, stored)
+        if not ok:
+            await asyncio.sleep(_FAILED_LOGIN_DELAY_SECONDS)
+    if not ok:
         event_log.record_event(
             event_type="auth",
             action="login",
             status="failed",
-            actor_user_id=event_log.mask_user_id(req.user_id),
-            error_code="timeout",
-            error_message="로그인 시간이 초과되었습니다.",
+            error_code="invalid_password",
+            error_message="비밀번호가 올바르지 않습니다.",
         )
-        raise HTTPException(
-            status_code=504,
-            detail="로그인 시간이 초과되었습니다. 계정 정보를 확인하거나 잠시 후 다시 시도하세요.",
-        ) from None
-    except RuntimeError:
-        await _close_scraper(scraper)
-        event_log.record_event(
-            event_type="auth",
-            action="login",
-            status="failed",
-            actor_user_id=event_log.mask_user_id(req.user_id),
-            error_code="invalid_credentials",
-            error_message="로그인 실패. 학번/비밀번호를 확인하세요.",
-        )
-        raise HTTPException(status_code=401, detail="로그인 실패. 학번/비밀번호를 확인하세요.") from None
-    except Exception as e:
-        await _close_scraper(scraper)
-        event_log.record_event(
-            event_type="auth",
-            action="login",
-            status="failed",
-            actor_user_id=event_log.mask_user_id(req.user_id),
-            error_code=type(e).__name__,
-            error_message=str(e),
-        )
-        raise HTTPException(status_code=500, detail=str(e)) from e
-
-    app_state.scraper = scraper
-    app_state.user_id = req.user_id
-    app_state.courses = []
-    app_state.details = []
-
-    from src.config import Config
-
-    Config.set_session_credentials(req.user_id, req.password)
-
-    # 세션 쿠키를 암호화해 저장 — 백엔드 재시작 시 이 자격증명 없이도 자동 모드가
-    # 무인 재개될 수 있게 한다 (main.py lifespan 참고).
-    with suppress(Exception):
-        storage_state = await scraper.export_storage_state()
-        Config.save_session_state(req.user_id, storage_state)
-
-    event_log.record_event(
-        event_type="auth",
-        action="login",
-        status="success",
-        actor_user_id=event_log.mask_user_id(req.user_id),
-        message="웹 로그인 성공",
-    )
-
-    # 로그아웃/백엔드 재시작으로 세션이 끊겼어도 자동 모드가 켜져 있던 상태였다면 재개한다.
-    with suppress(Exception):
-        from backend.api.routes.auto import resume_persisted_auto
-
-        if resume_persisted_auto():
-            logger.info("로그인 후 자동 모드 자동 재개 (user=%s)", event_log.mask_user_id(req.user_id))
-            event_log.record_event(
-                event_type="auto",
-                action="resume",
-                status="success",
-                actor_user_id=event_log.mask_user_id(req.user_id),
-                message="로그인 시 자동 모드 자동 재개",
-            )
-
-    return {"success": True, "user_id": req.user_id}
+        raise HTTPException(status_code=401, detail="비밀번호가 올바르지 않습니다.")
+    event_log.record_event(event_type="auth", action="login", status="success", message="대시보드 로그인")
+    _start_session(request, response)
+    return {"success": True}
 
 
 @router.post("/logout")
-async def logout():
-    user_id = app_state.user_id or None
-    if app_state.play_task_id:
-        await task_manager.cancel(app_state.play_task_id)
-        app_state.play_task_id = None
-    elif app_state.play_task and not app_state.play_task.done():
-        app_state.play_task.cancel()
-    if app_state.auto.task_id:
-        await task_manager.cancel(app_state.auto.task_id)
-        app_state.auto.task_id = None
-    elif app_state.auto.task and not app_state.auto.task.done():
-        app_state.auto.task.cancel()
-
-    # cancel()이 timeout으로 포기했다면 task가 아직 app_state.scraper._page를 참조하며 실행 중일 수 있다.
-    # 그 상태에서 scraper를 닫고 None으로 비우면 살아있는 task가 원본 AttributeError로 죽는다.
-    # 이 경우 scraper 정리는 건너뛰고 다음 로그인(login())이 남은 scraper를 닫도록 미룬다.
-    task_still_running = (app_state.play_task and not app_state.play_task.done()) or (
-        app_state.auto.task and not app_state.auto.task.done()
-    )
-    if app_state.scraper and not task_still_running:
-        await app_state.scraper.close()
-        app_state.scraper = None
-
-    app_state.user_id = ""
-    app_state.courses = []
-    app_state.details = []
-    app_state.is_playing = False
-    app_state.current_lecture_title = ""
-    app_state.current_lecture_url = ""
-    app_state.current_week_label = ""
-    app_state.current_course_name = ""
-    app_state.current_course_id = ""
-    app_state.auto.enabled = False
-
-    from src.config import Config
-
-    Config.clear_session_credentials()
-    # 명시적 로그아웃은 저장된 세션 쿠키도 함께 지운다 — 백엔드 재시작만으로는
-    # (로그아웃 없이 죽었다 살아난 경우) 무인 재개가 가능해야 하지만, 사용자가
-    # 직접 로그아웃했다면 다음 재개는 반드시 수동 로그인을 거치게 한다.
-    with suppress(Exception):
-        Config.clear_session_state()
-    # 로그아웃은 자동 모드 지속 상태를 끄지 않는다.
-    # 한 번 켠 자동 모드는 '자동 모드 중지'를 누르기 전까지 유지되며,
-    # 로그아웃/백엔드 재시작 후 재로그인 시 자동으로 재개된다. (학번/비밀번호는
-    # 메모리 전용이라 로그아웃 상태에서 루프를 계속 돌릴 수는 없다.)
-
-    event_log.record_event(
-        event_type="auth",
-        action="logout",
-        status="success",
-        actor_user_id=user_id,
-        message="웹 로그아웃 성공",
-    )
-
+async def logout(request: Request, response: Response):
+    """이 브라우저의 대시보드 세션만 끝낸다. LMS 연결과 자동 모드는 유지된다."""
+    token = request.cookies.get(SESSION_COOKIE)
+    if is_valid_session(token):
+        end_session(token)
+        event_log.record_event(event_type="auth", action="logout", status="success", message="대시보드 로그아웃")
+    response.delete_cookie(SESSION_COOKIE)
     return {"success": True}
 
 
 @router.get("/status")
-async def status():
+async def status(request: Request):
     return {
-        "authenticated": app_state.scraper is not None,
-        "user_id": app_state.user_id,
+        "authenticated": is_valid_session(request.cookies.get(SESSION_COOKIE)),
+        "setup_required": not db.get(_PASSWORD_KEY),
     }

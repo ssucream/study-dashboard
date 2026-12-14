@@ -1,11 +1,13 @@
-"""쿠키만으로 복원된 세션이 실행 도중 만료되는 경우를 감지하고 강제 로그아웃 처리한다.
+"""LMS 세션이 실행 도중 만료되는 경우를 감지해 연결 상태에 반영하고 알린다.
+
+여기서 다루는 것은 LMS 연결뿐이며 대시보드 로그인(auth_dep)은 건드리지 않는다.
 
 백엔드 재시작 후 `_resume_auto_from_saved_session()`(backend/main.py)이 저장된 세션
 쿠키만으로 `CourseScraper(username="", password="")`를 복원하는 경우가 있다. 그 시점엔
 쿠키가 유효해 정상 동작하지만, 시간이 지나 LMS 세션이 만료되면 자동 재로그인에 필요한
 학번/비밀번호가 메모리에 없어 매 요청마다 같은 RuntimeError가 반복된다. 이 상태는
-로그인 화면 없이 스스로 회복할 수 없으므로, 조용히 반복 실패시키는 대신 명확하게
-로그아웃 상태로 전환해 사용자가 다시 로그인하도록 안내한다.
+스스로 회복할 수 없으므로, 조용히 반복 실패시키는 대신 명확하게 LMS 연결 해제 상태로
+전환해 사용자가 설정에서 다시 연결하도록 안내한다.
 """
 
 import asyncio
@@ -33,15 +35,12 @@ def is_unrecoverable_session_loss(scraper, exc: Exception) -> bool:
 
 
 async def force_logout_on_session_loss(scraper) -> None:
-    """세션을 정리하고 로그아웃 상태로 전환한 뒤 텔레그램으로 알린다.
+    """LMS 연결을 정리하고 해제 상태로 전환한 뒤 텔레그램으로 알린다.
 
-    자동 모드 지속 상태(DB의 AUTO_ENABLED)는 건드리지 않는다 — logout()과 동일하게,
-    다음 로그인 시 `resume_persisted_auto()`가 자동 모드를 재개할 수 있어야 한다.
+    자동 모드 지속 상태(DB의 AUTO_ENABLED)는 건드리지 않는다 — 수동 연결 해제와 동일하게,
+    다음 연결 시 `resume_persisted_auto()`가 자동 모드를 재개할 수 있어야 한다.
     """
-    from src import event_log
-    from src.config import Config
-
-    masked_user = event_log.mask_user_id(app_state.user_id) if app_state.user_id else None
+    user_id = app_state.user_id
 
     with suppress(Exception):
         await scraper.close()
@@ -50,14 +49,23 @@ async def force_logout_on_session_loss(scraper) -> None:
     app_state.courses = []
     app_state.details = []
 
-    logger.warning("쿠키 기반 세션이 실행 중 만료되어 강제 로그아웃 처리 (user=%s)", masked_user)
+    await _report_session_loss(user_id)
+
+
+async def _report_session_loss(user_id: str) -> None:
+    """LMS 세션 만료를 행위 로그와 텔레그램으로 알린다."""
+    from src import event_log
+    from src.config import Config
+
+    masked_user = event_log.mask_user_id(user_id)
+    logger.warning("LMS 세션 만료 — 다시 연결이 필요합니다 (user=%s)", masked_user)
     with suppress(Exception):
         event_log.record_event(
             event_type="auth",
             action="session_expired",
             status="failed",
             actor_user_id=masked_user,
-            message="쿠키 기반 세션이 실행 중 만료되어 재로그인이 필요합니다.",
+            message="LMS 세션이 만료되어 다시 연결이 필요합니다.",
         )
 
     if Config.should_notify("error"):
@@ -99,7 +107,7 @@ async def _refresh_course_cache(scraper) -> None:
 
 
 async def check_session_once() -> None:
-    """현재 로그인 세션이 살아있는지 확인하고, 복구할 수 없게 만료됐으면 강제 로그아웃·알림한다."""
+    """LMS 세션이 살아있는지 확인해 연결 상태를 갱신하고, 만료를 복구하지 못하면 알린다."""
     from backend.api.state import scraper_lock
 
     from src.auth.login import _needs_login, ensure_logged_in
@@ -118,6 +126,7 @@ async def check_session_once() -> None:
         try:
             await page.goto(_DASHBOARD_URL, wait_until="domcontentloaded", timeout=30_000)
             if not await _needs_login(page):
+                scraper.mark_session(True)
                 from backend.api.routes.auto import _snapshot_session
 
                 await _snapshot_session()
@@ -126,9 +135,12 @@ async def check_session_once() -> None:
                     await _refresh_course_cache(scraper)
                 return
             if scraper.username and scraper.password:
-                # 학번/비밀번호가 메모리에 있으면 재로그인으로 회복. 실패는 SSO 장애일 수 있어 다음 회차에 재시도
-                if not await ensure_logged_in(page, scraper.username, scraper.password):
-                    logger.warning("세션 점검: 자동 재로그인 실패 — 다음 점검에서 재시도")
+                # 학번/비밀번호가 메모리에 있으면 재로그인으로 회복. 실패는 SSO 장애일 수 있어
+                # 연결을 정리하지 않고 disconnect로만 표시한 뒤 다음 회차에 재시도한다.
+                scraper.mark_session(await ensure_logged_in(page, scraper.username, scraper.password))
+                if not scraper.session_alive and not scraper.session_loss_notified:
+                    scraper.session_loss_notified = True
+                    await _report_session_loss(app_state.user_id)
                 return
             expired = True
         finally:

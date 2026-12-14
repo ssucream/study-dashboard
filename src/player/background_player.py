@@ -26,6 +26,7 @@ from playwright.async_api import Frame, Page
 from src.scraper.models import ATTENDED_STATUSES
 
 # ── 상수 ─────────────────────────────────────────────────────────
+SESSION_LOST_ERROR = "세션 만료 후 재로그인 실패"
 _POLL_INTERVAL = 1.0  # 진행 폴링 주기 (초)
 _FRAME_FIND_TIMEOUT = 30  # iframe 탐색 최대 대기 (초)
 _PLAY_TIMEOUT = 20  # 재생 버튼/영상 시작 대기 (초)
@@ -1438,7 +1439,7 @@ async def _play_lecture_inner(
         password = Config.LMS_PASSWORD
         ok = await ensure_logged_in(page, username, password)
         if not ok:
-            state.error = "세션 만료 후 재로그인 실패"
+            state.error = SESSION_LOST_ERROR
             return state
         log("[1] 재로그인 완료 — 강의 페이지 재이동 중...")
         await page.goto(lecture_url, wait_until="domcontentloaded", timeout=60000)

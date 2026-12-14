@@ -1,6 +1,6 @@
 from collections import Counter
 
-from backend.api.auth_dep import require_auth
+from backend.api.auth_dep import require_lms
 from backend.api.session_guard import force_logout_on_session_loss, is_unrecoverable_session_loss
 from backend.api.state import app_state, scraper_lock
 from backend.api.summary_store import summaries_dir, summary_for_lecture
@@ -32,8 +32,8 @@ async def ensure_courses_loaded() -> None:
             if is_unrecoverable_session_loss(app_state.scraper, e):
                 await force_logout_on_session_loss(app_state.scraper)
                 raise HTTPException(
-                    status_code=401,
-                    detail="로그인 세션이 만료되어 로그아웃되었습니다. 다시 로그인해주세요.",
+                    status_code=409,
+                    detail="LMS 세션이 만료되어 연결이 끊어졌습니다. 설정에서 LMS 계정을 다시 연결하세요.",
                 ) from e
             raise HTTPException(
                 status_code=503,
@@ -45,7 +45,7 @@ async def ensure_courses_loaded() -> None:
 
 @router.get("")
 async def get_courses():
-    require_auth()
+    require_lms()
     await ensure_courses_loaded()
 
     result = []
@@ -67,7 +67,7 @@ async def get_courses():
 
 @router.get("/stats")
 async def get_stats():
-    require_auth()
+    require_lms()
     await ensure_courses_loaded()
 
     total = sum(d.total_video_count for d in app_state.details if d)
@@ -86,8 +86,6 @@ async def get_stats():
 
 @router.get("/terms")
 async def get_terms():
-    require_auth()
-
     # 과목 목록에서 가장 많이 등장하는 term = 현재 학기
     current_term = ""
     if app_state.courses:
@@ -109,7 +107,7 @@ async def get_terms():
 
 @router.post("/refresh")
 async def refresh_courses():
-    require_auth()
+    require_lms()
     if app_state.is_playing:
         raise HTTPException(status_code=409, detail="재생 중에는 새로고침할 수 없습니다.")
     if app_state.auto.enabled:
@@ -123,8 +121,8 @@ async def refresh_courses():
             if is_unrecoverable_session_loss(app_state.scraper, e):
                 await force_logout_on_session_loss(app_state.scraper)
                 raise HTTPException(
-                    status_code=401,
-                    detail="로그인 세션이 만료되어 로그아웃되었습니다. 다시 로그인해주세요.",
+                    status_code=409,
+                    detail="LMS 세션이 만료되어 연결이 끊어졌습니다. 설정에서 LMS 계정을 다시 연결하세요.",
                 ) from e
             raise HTTPException(
                 status_code=503,
@@ -138,7 +136,7 @@ async def refresh_courses():
 @router.get("/pending-items")
 async def get_pending_items():
     """미제출 과제·퀴즈 항목 목록을 반환한다."""
-    require_auth()
+    require_lms()
     if not app_state.details:
         raise HTTPException(status_code=409, detail="강의 목록이 로드되지 않았습니다. 과목 목록을 먼저 불러오세요.")
 
@@ -171,7 +169,7 @@ async def get_pending_items():
 
 @router.get("/{course_id}")
 async def get_course_detail(course_id: str):
-    require_auth()
+    require_lms()
 
     idx = next((i for i, c in enumerate(app_state.courses) if c.id == course_id), None)
     if idx is None:

@@ -54,6 +54,7 @@ async def test_check_deadlines_self_loads_courses_when_empty():
     """회귀 테스트: 로그인 직후 과목 목록이 아직 없어도 409로 실패하지 않고 직접 로드한다."""
     course = Course(id="1", long_name="과목", href="/courses/1", term="2026-2")
     app_state.scraper = _FakeScraper(courses=[course], details=[None])
+    app_state.user_id = "test-user"
 
     res = await deadline_route.check_deadlines()
 
@@ -67,6 +68,7 @@ async def test_check_deadlines_reuses_loaded_courses():
     """이미 로드된 경우 재스크래핑하지 않는다."""
     course = Course(id="1", long_name="과목", href="/courses/1", term="2026-2")
     app_state.scraper = _FakeScraper(courses=[course], details=[None])
+    app_state.user_id = "test-user"
     app_state.courses = [course]
     app_state.details = [None]
 
@@ -79,6 +81,7 @@ async def test_check_deadlines_reuses_loaded_courses():
 async def test_check_deadlines_503_on_scrape_failure():
     """스크래핑 실패 시 503 — 프론트가 다음 로그인에 재시도할 수 있도록."""
     app_state.scraper = _FakeScraper(fail=True)
+    app_state.user_id = "test-user"
 
     with pytest.raises(HTTPException) as exc:
         await deadline_route.check_deadlines()

@@ -265,7 +265,7 @@ async def test_auto_cycle_force_logs_out_on_unrecoverable_session_loss(monkeypat
     assert scraper.closed is True
     assert app_state.user_id == ""
     assert app_state.auto.enabled is False
-    assert "다시 로그인" in app_state.auto.error
+    assert "다시 연결" in app_state.auto.error
 
 
 @pytest.mark.asyncio
@@ -855,6 +855,7 @@ async def test_auto_start_persists_state_to_db(monkeypatch):
     from src.config import Config
 
     app_state.scraper = object()
+    app_state.user_id = "test-user"
     monkeypatch.setattr(auto_route, "_launch_auto_loop", lambda hours: "task-123")
 
     result = await auto_route.auto_start(auto_route.AutoStartRequest(schedule_hours=[8, 20]))
@@ -881,22 +882,10 @@ async def test_auto_stop_persists_disabled_state(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_suppression_endpoints_require_auth():
-    from fastapi import HTTPException
-
-    app_state.scraper = None
-    with pytest.raises(HTTPException) as exc:
-        await auto_route.list_suppressions()
-    assert exc.value.status_code == 401
-    with pytest.raises(HTTPException):
-        await auto_route.reset_suppressions(None)
-
-
-@pytest.mark.asyncio
 async def test_suppression_list_and_reset():
     from src import playback_ledger
 
-    app_state.scraper = object()  # require_auth 통과
+    app_state.scraper = object()
     playback_ledger.record_attempt(
         "1",
         "url-a",
