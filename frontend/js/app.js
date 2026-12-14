@@ -52,19 +52,39 @@ async function checkAuth() {
 
 let _setupMode = false;   // 비밀번호가 아직 없는 최초 접속
 
+// backend/api/routes/auth.py의 _PASSWORD_RULES와 같은 조건을 유지한다
+const PASSWORD_RULES = [
+  ['8자 이상', /^.{8,}$/su],
+  ['영문 대문자', /[A-Z]/],
+  ['영문 소문자', /[a-z]/],
+  ['숫자', /[0-9]/],
+  ['특수문자 (예: ! @ # $ %)', /[!-/:-@[-`{-~]/],
+];
+
+function renderPasswordRules() {
+  if (!_setupMode) return $('#password-rules').replaceChildren();
+  const password = $('#input-password').value;
+  $('#password-rules').innerHTML = PASSWORD_RULES.map(([label, pattern]) => {
+    const ok = pattern.test(password);
+    return `<li class="${ok ? 'text-emerald-400' : 'text-red-400'}">${ok ? '✓' : '✗'} ${label}<span class="sr-only"> ${ok ? '충족' : '미충족'}</span></li>`;
+  }).join('');
+}
+$('#input-password').addEventListener('input', renderPasswordRules);
+
 function showLogin(setupRequired = false) {
   _setupMode = setupRequired;
   $('#page-login').classList.remove('hidden');
   $('#app-shell').classList.add('hidden');
   $('#login-title').textContent = setupRequired ? '비밀번호 설정' : '로그인';
   $('#login-hint').textContent = setupRequired
-    ? '대시보드에 접속할 때 사용할 비밀번호를 정하세요 (8자 이상). LMS 계정은 로그인 후 설정에서 연결합니다.'
+    ? '대시보드에 접속할 때 사용할 비밀번호를 정하세요. LMS 계정은 로그인 후 설정에서 연결합니다.'
     : '대시보드 비밀번호를 입력하세요.';
   $('#login-confirm-row').classList.toggle('hidden', !setupRequired);
   $('#input-password').autocomplete = setupRequired ? 'new-password' : 'current-password';
   $('#btn-login').textContent = setupRequired ? '설정하고 시작' : '로그인';
   $('#input-password').value = '';
   $('#input-password-confirm').value = '';
+  renderPasswordRules();
   $('#login-error').classList.add('hidden');
   state.loggedIn = false;
   stopLmsPolling();
@@ -113,6 +133,9 @@ $('#login-form').addEventListener('submit', async (e) => {
     $('#login-error').classList.remove('hidden');
   };
   if (!password) return showError('비밀번호를 입력하세요.');
+  if (_setupMode && !PASSWORD_RULES.every(([, pattern]) => pattern.test(password))) {
+    return showError('비밀번호 조건을 모두 충족해야 합니다.');
+  }
   if (_setupMode && password !== $('#input-password-confirm').value) {
     return showError('비밀번호가 서로 다릅니다.');
   }

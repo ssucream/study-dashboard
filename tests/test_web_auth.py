@@ -29,7 +29,7 @@ def client(monkeypatch):
     app_state.user_id = ""
 
 
-def _setup(client, password="correct-horse"):
+def _setup(client, password="Correct-horse1"):
     return client.post("/api/auth/setup", json={"password": password})
 
 
@@ -49,12 +49,34 @@ def test_every_api_route_requires_login(client):
 
 def test_first_visit_sets_password_once(client):
     assert client.get("/api/auth/status").json() == {"authenticated": False, "setup_required": True}
-    assert _setup(client, "short").status_code == 400
     assert _setup(client).status_code == 200
     assert client.get("/api/auth/status").json() == {"authenticated": True, "setup_required": False}
-    assert "correct-horse" not in db.get("APP_PASSWORD_HASH")
+    assert "Correct-horse1" not in db.get("APP_PASSWORD_HASH")
     # 이미 설정된 비밀번호는 로그인 없이 덮어쓸 수 없다
-    assert _setup(TestClient(app), "attacker-password").status_code == 409
+    assert _setup(TestClient(app), "Attacker-password1").status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("password", "unmet"),
+    [
+        ("Ab1!xyz", "8자 이상"),
+        ("abcdef1!", "영문 대문자"),
+        ("ABCDEF1!", "영문 소문자"),
+        ("Abcdefg!", "숫자"),
+        ("Abcdefg1", "특수문자"),
+        ("Abcdef1 한", "특수문자"),
+    ],
+)
+def test_weak_password_is_rejected(client, password, unmet):
+    res = _setup(client, password)
+    assert res.status_code == 400
+    assert res.json()["detail"] == f"비밀번호 조건이 부족합니다: {unmet}"
+    assert client.get("/api/auth/status").json()["setup_required"] is True
+
+
+@pytest.mark.parametrize("special", "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+def test_every_ascii_special_character_is_accepted(client, special):
+    assert _setup(client, f"Abcdef1{special}").status_code == 200
 
 
 def test_login_is_per_browser(client):
@@ -63,7 +85,7 @@ def test_login_is_per_browser(client):
     assert other.get("/api/lms/status").status_code == 401
     assert other.post("/api/auth/login", json={"password": "wrong-password"}).status_code == 401
     assert other.get("/api/lms/status").status_code == 401
-    assert other.post("/api/auth/login", json={"password": "correct-horse"}).status_code == 200
+    assert other.post("/api/auth/login", json={"password": "Correct-horse1"}).status_code == 200
     assert other.get("/api/lms/status").status_code == 200
 
 
@@ -76,7 +98,7 @@ def test_session_expires(client, monkeypatch):
 
 def test_session_cookie_is_protected(client):
     cookie = client.post(
-        "/api/auth/setup", json={"password": "correct-horse"}, headers={"x-forwarded-proto": "https"}
+        "/api/auth/setup", json={"password": "Correct-horse1"}, headers={"x-forwarded-proto": "https"}
     ).headers["set-cookie"]
     assert all(flag in cookie for flag in ("HttpOnly", "SameSite=strict", "Secure"))
 
