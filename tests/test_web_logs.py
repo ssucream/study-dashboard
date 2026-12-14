@@ -3,7 +3,6 @@
 import pytest
 from backend.api.routes import logs as logs_route
 from backend.api.state import app_state
-from fastapi import HTTPException
 
 from src import event_log
 
@@ -22,14 +21,6 @@ def reset_state(monkeypatch, tmp_path):
     yield
     app_state.scraper = None
     app_state.user_id = ""
-
-
-@pytest.mark.asyncio
-async def test_get_logs_requires_auth():
-    with pytest.raises(HTTPException) as exc:
-        await logs_route.get_logs()
-
-    assert exc.value.status_code == 401
 
 
 @pytest.mark.asyncio

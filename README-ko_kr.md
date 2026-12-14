@@ -10,7 +10,7 @@
 ## 화면 흐름
 
 ```
-로그인 (Learning X 계정)
+로그인 (대시보드 비밀번호 — 최초 접속 시 지정)
   └── 메인 대시보드
         ├── [자동 모드 ON/OFF 토글]
         │     ├── (ON)  현재 재생 중인 강의 상태 표시
@@ -34,8 +34,9 @@
 
 | 기능 | 설명 |
 |------|------|
-| LMS 연동 로그인 | Learning X 계정(학번/비밀번호)으로 인증 |
-| 학기·과목·강의 스크래핑 | 로그인 후 전체 강의 목록 자동 수집 |
+| 대시보드 로그인 | LMS 계정과 별개인 전용 비밀번호로 접속 (12시간 후 만료) |
+| LMS 연결 | 설정에서 Learning X 계정(학번/비밀번호)을 연결, 상태를 connection / disconnect로 표시 |
+| 학기·과목·강의 스크래핑 | LMS 연결 후 전체 강의 목록 자동 수집 |
 | 백그라운드 재생 | 영상·소리 출력 없이 강의 자동 재생 (출석 처리) |
 | 로컬 STT | faster-whisper로 오프라인 음성 텍스트 변환 |
 | AI 요약 | AI API로 강의 내용 자동 요약 |
@@ -91,7 +92,7 @@ study-dashboard/
 ├── backend/                 # FastAPI REST/WebSocket API 서비스
 │   ├── main.py              # 앱 진입점 (라우터 등록, lifespan)
 │   └── api/
-│       ├── routes/          # auth·courses·player·auto·settings·summaries·quiz·tasks·logs·deadline·ws
+│       ├── routes/          # auth·lms·courses·player·auto·settings·summaries·quiz·tasks·logs·deadline·ws
 │       ├── task_manager.py  # 백그라운드 Task 생명주기 + SQLite 영속화
 │       ├── summary_store.py # 요약 마크다운 파일 저장/조회
 │       └── state.py         # 로그인 세션(scraper) 싱글턴
@@ -173,8 +174,11 @@ docker compose up -d
 브라우저에서 **<https://localhost:3443>** 으로 접속합니다.
 자체 서명 인증서라 브라우저가 경고를 띄우므로 "고급 → 계속 진행"으로 넘어갑니다.
 
-Learning X 계정으로 로그인한 뒤, 계정·AI 요약 API 키·다운로드/STT/텔레그램 옵션은
-웹 대시보드의 **설정** 화면에서 저장합니다.
+처음 접속하면 대시보드 비밀번호(8자 이상)를 지정합니다. 로그인한 뒤 **설정 → LMS 계정**에서
+Learning X 계정을 연결하고, AI 요약 API 키·다운로드/STT/텔레그램 옵션도 **설정** 화면에서 저장합니다.
+
+> 비밀번호를 잊었거나 바꾸려면 아래 명령으로 초기화한 뒤 다시 접속해 새로 지정합니다.
+> `docker compose exec backend uv run --no-sync python -c "from src import db; db.set('APP_PASSWORD_HASH', '')" && docker compose restart backend`
 
 > `http://localhost:3000` 으로 접속하면 자동으로 HTTPS(`3443`)로 리다이렉트됩니다.
 > 백엔드 API(`127.0.0.1:8000`)는 로컬 헬스체크용으로만 노출되며 브라우저 트래픽은 nginx HTTPS를 거칩니다.
@@ -213,7 +217,8 @@ docker compose up --build
 ## 설정 저장소
 
 이 프로젝트는 `.env` 파일을 사용하지 않습니다. 설정은 SQLite DB(`db/app.db`)에 저장됩니다.
-학번/비밀번호는 자동 로그인 방지를 위해 DB에 저장하지 않고 현재 세션 메모리에만 유지하며,
+대시보드 비밀번호는 복호화할 수 없는 해시로만 저장합니다.
+학번/비밀번호는 자동 로그인 방지를 위해 DB에 저장하지 않고 백엔드 메모리에만 유지하며,
 API 키/텔레그램 토큰은 암호화되어 DB에 저장됩니다.
 
 Docker 실행 시 다운로드 경로는 컨테이너 `/downloads`로 고정됩니다.
@@ -245,7 +250,7 @@ Learning X 구조 분석, 재생/다운로드 구현 방식, 셀렉터 정의 �
 
 - 본 서비스는 개인 학습 목적으로만 사용하세요.
 - Learning X 서비스 약관을 준수하여 사용하시기 바랍니다.
-- 학번, 비밀번호는 현재 로그인 세션 메모리에만 유지되며 DB에 저장되지 않습니다.
+- 학번, 비밀번호는 LMS가 연결된 동안 백엔드 메모리에만 유지되며 DB에 저장되지 않습니다.
 - `.secret_key`와 `db/app.db`는 절대 외부에 공유하지 마세요.
 
 ### 면책 조항

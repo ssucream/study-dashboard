@@ -7,6 +7,8 @@
 암호화된 값은 "enc:" 접두사로 구별한다.
 """
 
+import hashlib
+import hmac
 import logging
 import os
 import time
@@ -125,3 +127,18 @@ def decrypt(value: str) -> str:
 
 def is_encrypted(value: str) -> bool:
     return value.startswith(_PREFIX)
+
+
+def _scrypt(password: str, salt: bytes) -> str:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+
+def hash_password(password: str) -> str:
+    """비밀번호를 복호화할 수 없는 '<salt>$<scrypt 해시>' 문자열로 만든다."""
+    salt = os.urandom(16)
+    return f"{salt.hex()}${_scrypt(password, salt)}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    salt, _, digest = stored.partition("$")
+    return hmac.compare_digest(_scrypt(password, bytes.fromhex(salt)), digest)

@@ -3,9 +3,10 @@ import logging
 import os
 from contextlib import asynccontextmanager, suppress
 
-from backend.api.routes import auth, auto, courses, deadline, logs, player, quiz, settings, summaries, tasks
+from backend.api.auth_dep import require_login
+from backend.api.routes import auth, auto, courses, deadline, lms, logs, player, quiz, settings, summaries, tasks
 from backend.api.routes import ws as ws_route
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 # 앱 모듈(backend.*, src.*)의 INFO 로그가 uvicorn 로그와 함께 stdout에 보이도록 한다.
@@ -145,15 +146,18 @@ app.add_middleware(
 )
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
-app.include_router(courses.router, prefix="/api/courses", tags=["courses"])
-app.include_router(player.router, prefix="/api/player", tags=["player"])
-app.include_router(settings.router, prefix="/api/settings", tags=["settings"])
-app.include_router(auto.router, prefix="/api/auto", tags=["auto"])
-app.include_router(summaries.router, prefix="/api/summaries", tags=["summaries"])
-app.include_router(quiz.router, prefix="/api/quiz", tags=["quiz"])
-app.include_router(tasks.router, prefix="/api/tasks", tags=["tasks"])
-app.include_router(logs.router, prefix="/api/logs", tags=["logs"])
-app.include_router(deadline.router, prefix="/api/deadline", tags=["deadline"])
+# auth 외의 모든 API는 대시보드 로그인이 필요하다. LMS 연결 여부는 필요한 라우트만 require_lms()로 확인한다.
+_login_required = [Depends(require_login)]
+app.include_router(lms.router, prefix="/api/lms", tags=["lms"], dependencies=_login_required)
+app.include_router(courses.router, prefix="/api/courses", tags=["courses"], dependencies=_login_required)
+app.include_router(player.router, prefix="/api/player", tags=["player"], dependencies=_login_required)
+app.include_router(settings.router, prefix="/api/settings", tags=["settings"], dependencies=_login_required)
+app.include_router(auto.router, prefix="/api/auto", tags=["auto"], dependencies=_login_required)
+app.include_router(summaries.router, prefix="/api/summaries", tags=["summaries"], dependencies=_login_required)
+app.include_router(quiz.router, prefix="/api/quiz", tags=["quiz"], dependencies=_login_required)
+app.include_router(tasks.router, prefix="/api/tasks", tags=["tasks"], dependencies=_login_required)
+app.include_router(logs.router, prefix="/api/logs", tags=["logs"], dependencies=_login_required)
+app.include_router(deadline.router, prefix="/api/deadline", tags=["deadline"], dependencies=_login_required)
 app.include_router(ws_route.router)
 
 

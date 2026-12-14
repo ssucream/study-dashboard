@@ -58,6 +58,7 @@ def reset_state(monkeypatch, tmp_path):
 async def test_refresh_courses_rejects_while_playing():
     """회귀 테스트: 재생 중에는 새로고침이 공유 Playwright page를 건드리면 안 된다."""
     app_state.scraper = _FakeScraper()
+    app_state.user_id = "test-user"
     app_state.is_playing = True
 
     with pytest.raises(HTTPException) as exc:
@@ -70,6 +71,7 @@ async def test_refresh_courses_rejects_while_playing():
 async def test_refresh_courses_rejects_while_auto_enabled():
     """회귀 테스트: 자동 모드 실행 중에는 새로고침이 공유 Playwright page를 건드리면 안 된다."""
     app_state.scraper = _FakeScraper()
+    app_state.user_id = "test-user"
     app_state.auto.enabled = True
 
     with pytest.raises(HTTPException) as exc:
@@ -85,6 +87,7 @@ async def test_refresh_courses_preserves_state_on_scrape_failure():
     app_state.courses = [old_course]
     app_state.details = [None]
     app_state.scraper = _FakeScraper(fail=True)
+    app_state.user_id = "test-user"
 
     with pytest.raises(HTTPException) as exc:
         await courses_route.refresh_courses()
@@ -96,7 +99,7 @@ async def test_refresh_courses_preserves_state_on_scrape_failure():
 
 @pytest.mark.asyncio
 async def test_refresh_courses_forces_logout_on_unrecoverable_session_loss():
-    """쿠키 전용(자격증명 없는) 세션이 만료돼 자동 재로그인도 실패하면 강제 로그아웃하고 401을 낸다."""
+    """쿠키 전용(자격증명 없는) 세션이 만료돼 자동 재로그인도 실패하면 LMS 연결을 해제하고 409를 낸다."""
     scraper = _FakeScraper(fail=True, fail_message="자동 재로그인 실패. 학번/비밀번호를 확인하세요.")
     scraper.username = ""
     scraper.password = ""
@@ -106,7 +109,7 @@ async def test_refresh_courses_forces_logout_on_unrecoverable_session_loss():
     with pytest.raises(HTTPException) as exc:
         await courses_route.refresh_courses()
 
-    assert exc.value.status_code == 401
+    assert exc.value.status_code == 409
     assert app_state.scraper is None
     assert scraper.closed is True
     assert app_state.user_id == ""
@@ -116,6 +119,7 @@ async def test_refresh_courses_forces_logout_on_unrecoverable_session_loss():
 async def test_refresh_courses_replaces_state_on_success():
     new_course = Course(id="2", long_name="새 과목", href="/courses/2", term="2026-1")
     app_state.scraper = _FakeScraper(courses=[new_course], details=[None])
+    app_state.user_id = "test-user"
 
     result = await courses_route.refresh_courses()
 

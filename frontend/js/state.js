@@ -1,5 +1,6 @@
 export const state = {
-  userId: '',
+  loggedIn: false,
+  lmsConnected: null,   // null = 아직 확인 전
   courses: [],
   pollingTimer: null,
   autoPollingTimer: null,
@@ -37,6 +38,5 @@ export const state = {
   },
   settingsLoaded: false,
   autoDownloadStartedFor: '',
-  deadlineChecked: false,
   currentCourseDetail: null,
 };

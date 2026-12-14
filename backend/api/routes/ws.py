@@ -3,6 +3,7 @@
 import asyncio
 import json
 
+from backend.api.auth_dep import SESSION_COOKIE, is_valid_session
 from backend.api.state import app_state
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -11,14 +12,15 @@ router = APIRouter()
 
 @router.websocket("/ws/status")
 async def ws_status(websocket: WebSocket) -> None:
-    if not app_state.scraper:
+    token = websocket.cookies.get(SESSION_COOKIE)
+    if not is_valid_session(token):
         await websocket.close(code=1008)
         return
     await websocket.accept()
     try:
         while True:
-            if not app_state.scraper:
-                # 스트리밍 도중 세션이 끊긴 경우(예: 강제 로그아웃) — 연결을 닫아
+            if not is_valid_session(token):
+                # 스트리밍 도중 대시보드 세션이 만료되거나 로그아웃된 경우 — 연결을 닫아
                 # 프런트가 HTTP 폴링으로 전환하고 401을 통해 로그인 화면으로 돌아가게 한다.
                 await websocket.close(code=1008)
                 return

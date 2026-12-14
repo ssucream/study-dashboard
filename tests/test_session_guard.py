@@ -11,11 +11,18 @@ class _FakeScraper:
     def __init__(self, username="", password=""):
         self.username = username
         self.password = password
+        self.session_alive = True
+        self.session_loss_notified = False
         self.page = AsyncMock()
         self.closed_pages = []
         self.close = AsyncMock()
         self.fetch_courses = AsyncMock(return_value=["course"])
         self.fetch_all_details = AsyncMock(return_value=["detail"])
+
+    def mark_session(self, alive):
+        self.session_alive = alive
+        if alive:
+            self.session_loss_notified = False
 
     async def new_page(self):
         return self.page
@@ -100,6 +107,28 @@ async def test_expired_session_with_credentials_relogins_instead_of_logout():
     ensure.assert_awaited_once()
     logout.assert_not_awaited()
     assert app_state.scraper is scraper
+
+
+async def test_relogin_failure_shows_disconnect_and_notifies_once_until_recovered():
+    scraper = _FakeScraper(username="20260001", password="pw")
+    app_state.scraper = scraper
+    with patch.object(session_guard, "_report_session_loss", AsyncMock()) as report:
+        needs, relogin = _patch_login(needs_login=True, relogin_ok=False)
+        with needs, relogin:
+            await session_guard.check_session_once()
+            await session_guard.check_session_once()
+        assert scraper.session_alive is False
+        assert report.await_count == 1
+
+        needs, relogin = _patch_login(needs_login=True, relogin_ok=True)
+        with needs, relogin:
+            await session_guard.check_session_once()
+        assert scraper.session_alive is True
+
+        needs, relogin = _patch_login(needs_login=True, relogin_ok=False)
+        with needs, relogin:
+            await session_guard.check_session_once()
+        assert report.await_count == 2
 
 
 async def test_skips_when_logged_out_or_scraper_busy():

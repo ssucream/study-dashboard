@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 from pathlib import Path
 
-from backend.api.auth_dep import require_auth
+from backend.api.auth_dep import require_lms
 from backend.api.state import PlaybackProgress, app_state
 from backend.api.task_manager import ManagedTask, task_manager
 from backend.api.validators import validate_lecture_url
@@ -168,7 +168,7 @@ def _schedule_auto_download(req: PlayRequest, course, play_task_id: str) -> None
 
 @router.post("/play")
 async def start_play(req: PlayRequest):
-    require_auth()
+    require_lms()
     if app_state.is_playing:
         raise HTTPException(status_code=409, detail="이미 재생 중입니다.")
     if app_state.auto.enabled:
@@ -178,7 +178,7 @@ async def start_play(req: PlayRequest):
     if not course:
         raise HTTPException(status_code=404, detail="과목을 찾을 수 없습니다.")
 
-    from src.player.background_player import PlaybackState, play_lecture
+    from src.player.background_player import SESSION_LOST_ERROR, PlaybackState, play_lecture
 
     app_state.current_lecture_title = req.lecture_title
     app_state.current_lecture_url = req.lecture_url
@@ -217,6 +217,8 @@ async def start_play(req: PlayRequest):
                 verify_fn=verify_fn,
             )
             _sync_progress(final_state)
+            if final_state.error == SESSION_LOST_ERROR and app_state.scraper:
+                app_state.scraper.mark_session(False)
 
             # 수동 재생은 사용자가 의도적으로 1회 실행하는 경로다. 재스크래핑에서 출석
             # 미반영이 확정돼도 완료 처리와 후처리(자동 다운로드)는 그대로 진행하고 경고만
@@ -418,7 +420,6 @@ async def start_play(req: PlayRequest):
 
 @router.post("/stop")
 async def stop_play():
-    require_auth()
     task_id = app_state.play_task_id
     if app_state.play_task_id:
         await task_manager.cancel(app_state.play_task_id)

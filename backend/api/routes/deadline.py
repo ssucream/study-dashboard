@@ -2,7 +2,7 @@
 
 import asyncio
 
-from backend.api.auth_dep import require_auth
+from backend.api.auth_dep import require_lms
 from backend.api.routes.courses import ensure_courses_loaded
 from backend.api.state import app_state
 from fastapi import APIRouter
@@ -17,7 +17,7 @@ async def check_deadlines():
     로그인 직후 프론트가 자동 호출하므로, 과목 목록이 아직 로드되지 않았으면
     여기서 직접 로드한다(대시보드 통계 로드와 락으로 직렬화됨).
     """
-    require_auth()
+    require_lms()
     await ensure_courses_loaded()
 
     from src.config import Config

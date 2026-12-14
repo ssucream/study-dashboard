@@ -1,4 +1,3 @@
-from backend.api.auth_dep import require_auth
 from backend.api.state import app_state
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -16,7 +15,6 @@ _SENSITIVE = {"GOOGLE_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "SSU_API
 @router.get("/ai-models")
 async def get_ai_models():
     """2026-08 기준 카탈로그와 OpenRouter 실시간 사용 가능 모델을 반환한다."""
-    require_auth()
     import asyncio
 
     providers = {}
@@ -32,7 +30,6 @@ async def get_ai_models():
 
 @router.get("")
 async def get_settings():
-    require_auth()
     return {
         "PLAYBACK_VERIFY_ENABLED": Config.PLAYBACK_VERIFY_ENABLED,
         "AUTO_MAX_RETRY_PER_LECTURE": str(Config.get_auto_max_retry()),
@@ -112,7 +109,6 @@ class SettingsUpdate(BaseModel):
 
 @router.post("/telegram/test")
 async def test_telegram():
-    require_auth()
     import asyncio
 
     from src.notifier.telegram_notifier import verify_bot
@@ -132,7 +128,6 @@ async def test_telegram():
 @router.post("/ssu/test")
 async def test_ssu():
     """저장된 숭실대 API 키로 크레딧 잔액·모델 목록을 조회한다 (생성 호출이 아니라 크레딧을 쓰지 않음)."""
-    require_auth()
     import asyncio
 
     api_key = Config.SSU_API_KEY or ""
@@ -155,7 +150,6 @@ async def test_ssu():
 
 @router.put("")
 async def update_settings(body: SettingsUpdate):
-    require_auth()
     to_save = {}
     for key, val in body.model_dump(exclude_none=True).items():
         if key == "DOWNLOAD_RULE":

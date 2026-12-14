@@ -6,7 +6,7 @@ import asyncio
 from functools import partial
 from typing import Any
 
-from backend.api.auth_dep import require_auth
+from backend.api.auth_dep import require_lms
 from backend.api.state import app_state
 from backend.api.task_manager import ManagedTask, task_manager
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -57,7 +57,7 @@ async def upload_material(
     week_label: str = Form(""),
     file: UploadFile = File(...),
 ) -> dict[str, Any]:
-    require_auth()
+    require_lms()
     course, _detail = _course_ctx(course_id)
 
     filename = file.filename or ""
@@ -101,7 +101,6 @@ async def upload_material(
 
 @router.get("/materials")
 async def list_materials(course_id: str | None = None) -> dict[str, Any]:
-    require_auth()
     course_name = None
     if course_id:
         course, _ = _course_ctx(course_id)
@@ -111,7 +110,6 @@ async def list_materials(course_id: str | None = None) -> dict[str, Any]:
 
 @router.delete("/materials/{material_id}")
 async def delete_material(material_id: str) -> dict[str, Any]:
-    require_auth()
     try:
         deleted = material_store.delete_material(material_id, Config.get_download_dir())
     except ValueError as e:
@@ -154,7 +152,7 @@ def _lectures_for_weeks(detail, week_numbers: list[int]) -> tuple[list[str], lis
 
 @router.post("")
 async def generate_quiz_set(req: GenerateRequest) -> dict[str, Any]:
-    require_auth()
+    require_lms()
     _require_ai_ready()
     course, detail = _course_ctx(req.course_id)
 
@@ -272,14 +270,12 @@ async def generate_quiz_set(req: GenerateRequest) -> dict[str, Any]:
 
 @router.get("")
 async def list_quiz_sets(course_id: str | None = None) -> dict[str, Any]:
-    require_auth()
     sets = store.list_quiz_sets(course_id=course_id)
     return {"quiz_sets": [s.summary_dict() for s in sets]}
 
 
 @router.get("/{set_id}")
 async def get_quiz_set(set_id: str) -> dict[str, Any]:
-    require_auth()
     quiz_set = store.get_quiz_set(set_id)
     if not quiz_set:
         raise HTTPException(status_code=404, detail="문제셋을 찾을 수 없습니다.")
@@ -290,7 +286,6 @@ async def get_quiz_set(set_id: str) -> dict[str, Any]:
 
 @router.delete("/{set_id}")
 async def delete_quiz_set(set_id: str) -> dict[str, Any]:
-    require_auth()
     if not store.delete_quiz_set(set_id):
         raise HTTPException(status_code=404, detail="문제셋을 찾을 수 없습니다.")
     return {"deleted": True}
@@ -340,7 +335,6 @@ def _result_payload(quiz_set, attempt: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/{set_id}/attempts")
 async def submit_attempt(set_id: str, req: SubmitAttemptRequest) -> dict[str, Any]:
-    require_auth()
     quiz_set = store.get_quiz_set(set_id)
     if not quiz_set:
         raise HTTPException(status_code=404, detail="문제셋을 찾을 수 없습니다.")
@@ -430,7 +424,6 @@ async def submit_attempt(set_id: str, req: SubmitAttemptRequest) -> dict[str, An
 
 @router.get("/{set_id}/attempts")
 async def list_attempts(set_id: str) -> dict[str, Any]:
-    require_auth()
     quiz_set = store.get_quiz_set(set_id)
     if not quiz_set:
         raise HTTPException(status_code=404, detail="문제셋을 찾을 수 없습니다.")
@@ -439,7 +432,6 @@ async def list_attempts(set_id: str) -> dict[str, Any]:
 
 @router.get("/{set_id}/attempts/{attempt_id}")
 async def get_attempt(set_id: str, attempt_id: str) -> dict[str, Any]:
-    require_auth()
     quiz_set = store.get_quiz_set(set_id)
     if not quiz_set:
         raise HTTPException(status_code=404, detail="문제셋을 찾을 수 없습니다.")

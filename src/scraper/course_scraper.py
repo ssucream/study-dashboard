@@ -101,6 +101,9 @@ class CourseScraper:
         # close() 직전 세션 쿠키. 자동 모드의 close()→start() 브라우저 재시작이 쿠키를 이어받게 한다 —
         # 쿠키로만 복원된 세션(학번/비밀번호 없음)은 이게 없으면 재시작마다 "세션 만료"로 멈췄다.
         self._last_storage_state: dict | None = None
+        # 마지막으로 확인한 LMS 세션 상태 — 대시보드의 connection/disconnect 표시에 쓴다.
+        self.session_alive = False
+        self.session_loss_notified = False  # 만료 1건당 알림 1회
 
     async def _setup_browser(self, storage_state: dict | None = None):
         _args = [
@@ -180,19 +183,30 @@ class CourseScraper:
         username/password도 없으면(순수 쿠키 재개 시도) 재로그인할 수 없으므로
         예외를 던져 호출자가 "세션 만료 → 수동 로그인 필요"로 처리하게 한다.
         """
-        self._pw = await async_playwright().start()
-        storage_state = storage_state or self._last_storage_state
-        self._page, self._browser = await self._setup_browser(storage_state=storage_state)
-        self._log("LMS 접속 중...")
-        await self._page.goto(_DASHBOARD_URL, wait_until="domcontentloaded")
-        if await _needs_login(self._page):
-            if not self.username or not self.password:
-                raise RuntimeError("저장된 세션이 만료되었습니다. 다시 로그인해주세요.")
-            self._log("로그인 진행 중...")
-            ok = await ensure_logged_in(self._page, self.username, self.password)
-            if not ok:
-                raise RuntimeError("로그인 실패. 학번/비밀번호를 확인하세요.")
-            self._log("로그인 완료")
+        try:
+            self._pw = await async_playwright().start()
+            storage_state = storage_state or self._last_storage_state
+            self._page, self._browser = await self._setup_browser(storage_state=storage_state)
+            self._log("LMS 접속 중...")
+            await self._page.goto(_DASHBOARD_URL, wait_until="domcontentloaded")
+            if await _needs_login(self._page):
+                if not self.username or not self.password:
+                    raise RuntimeError("저장된 세션이 만료되었습니다. 다시 로그인해주세요.")
+                self._log("로그인 진행 중...")
+                ok = await ensure_logged_in(self._page, self.username, self.password)
+                if not ok:
+                    raise RuntimeError("로그인 실패. 학번/비밀번호를 확인하세요.")
+                self._log("로그인 완료")
+        except Exception:
+            self.mark_session(False)
+            raise
+        self.mark_session(True)
+
+    def mark_session(self, alive: bool) -> None:
+        """확인한 LMS 세션 상태를 기록한다. 회복되면 다음 만료를 다시 알릴 수 있게 한다."""
+        self.session_alive = alive
+        if alive:
+            self.session_loss_notified = False
 
     async def export_storage_state(self) -> dict:
         """현재 세션 쿠키를 반환한다 (백엔드 재시작 후 무인 재개를 위해 암호화 저장할 원본)."""
@@ -288,6 +302,7 @@ class CourseScraper:
         if await _needs_login(self._page):
             self._log("세션 만료 감지 — 자동 재로그인 중...")
             ok = await ensure_logged_in(self._page, self.username, self.password)
+            self.mark_session(ok)
             if not ok:
                 raise RuntimeError("자동 재로그인 실패. 학번/비밀번호를 확인하세요.")
             self._log("재로그인 완료")
@@ -379,6 +394,7 @@ class CourseScraper:
                 if not self._session_restored:
                     self._log("세션 만료 감지 — 자동 재로그인 중...")
                     ok = await ensure_logged_in(page, self.username, self.password)
+                    self.mark_session(ok)
                     if not ok:
                         raise RuntimeError("자동 재로그인 실패. 학번/비밀번호를 확인하세요.")
                     self._log("재로그인 완료")
